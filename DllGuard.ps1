@@ -37,10 +37,6 @@
 .EXAMPLE
     .\DllGuard.ps1 -Ruta D:\Juegos -Cadenas .\mis_cadenas.txt
 
-.NOTES
-    El archivo es ASCII puro a proposito: asi se comporta igual con "irm | iex" y
-    guardado en disco, en Windows PowerShell 5.1 y en PowerShell 7. Por eso los textos
-    que se muestran llevan entidades HTML (&oacute;), que la funcion T convierte.
 #>
 [CmdletBinding()]
 param(
@@ -53,7 +49,6 @@ param(
 )
 
 & {
-# En modo restringido fallaria casi todo lo demas, por eso esto va primero y sin la funcion T
 if ("$($ExecutionContext.SessionState.LanguageMode)" -ne 'FullLanguage') {
     Write-Host 'Este equipo limita PowerShell (Constrained Language Mode) y no deja funcionar a DllGuard.' -ForegroundColor Red; return
 }
@@ -67,12 +62,7 @@ $ErrorActionPreference = 'Stop'
 $Version = '1.0'
 $Inicio = Get-Date
 
-# ---------------------------------------------------------------------------
-# Reglas. Cada una suma puntos; el nivel sale de la suma:
-#   80 o mas = CRITICO, 50 = ALTO, 25 = MEDIO, menos = BAJO
-# ---------------------------------------------------------------------------
 $Reglas = @{
-    # Firma
     Alterado         = 60, 'La firma est&aacute; rota: el archivo se modific&oacute; despu&eacute;s de que lo firmara {0}.'
     CadenaFalsa      = 70, 'Certificado falsificado: dice que lo emiti&oacute; "{0}", pero esa entidad no lo firm&oacute;.'
     RaizFantasma     = 60, 'Windows la da por buena, pero su ra&iacute;z "{0}" ni es p&uacute;blica ni est&aacute; instalada: algo altera la comprobaci&oacute;n de firmas.'
@@ -87,7 +77,6 @@ $Reglas = @{
     FirmanteFalso    = 25, 'El firmante se hace llamar "{0}", pero el certificado no es de Microsoft.'
     DiceMicrosoft    = 20, 'En sus propiedades dice ser de Microsoft, pero no lleva su firma.'
     DiceMarca        = 10, 'En sus propiedades dice ser de {0}, pero no lleva su firma.'
-    # Sitio
     KnownDll         = 50, 'Se llama como {0}, una DLL protegida de Windows que solo deber&iacute;a cargarse desde System32.'
     SuplantaSistema  = 35, 'Se llama como {0}, una DLL de Windows, pero est&aacute; fuera de su carpeta y no es de Microsoft (DLL hijacking).'
     SuplantaFirmada  = 15, 'Se llama como {0}, una DLL de Windows, aunque la firma {1}.'
@@ -100,7 +89,6 @@ $Reglas = @{
     NombreInvisible  = 40, 'Su nombre lleva caracteres invisibles que cambian c&oacute;mo se ve.'
     Oculto           = 10, 'Est&aacute; marcado como oculto.'
     Reciente         = 10, 'Es reciente: se cre&oacute; el {0}.'
-    # Uso
     Cargado          = 5,  'Est&aacute; cargado ahora mismo en {0}.'
     Sideload         = 5,  'Lo carga {0}, que s&iacute; va firmado por {1}; esta DLL de su misma carpeta, no.'
     DentroDeWindows  = 25, 'Est&aacute; metida en {0}, un programa de Windows que normalmente solo carga DLL de Microsoft.'
@@ -109,7 +97,6 @@ $Reglas = @{
     Servicio         = 15, 'Arranca con Windows como servicio "{0}".'
     Driver           = 40, 'Est&aacute; registrado como driver de kernel "{0}".'
     ComUsuario       = 15, 'Est&aacute; registrado como componente COM solo para este usuario ({0}).'
-    # Interior
     Rwx              = 15, 'Tiene secciones que se pueden escribir y ejecutar a la vez ({0}).'
     Empaquetado      = 15, 'Su c&oacute;digo est&aacute; cifrado o comprimido (entrop&iacute;a {0} en {1}).'
     Empaquetador     = 10, 'Usa el empaquetador {0}.'
@@ -124,12 +111,10 @@ $Reglas = @{
     Jvm              = 30, 'Lee las estructuras internas de Java: propio de trampas de Minecraft inyectadas.'
     Conocido         = 80, 'Coincide por hash con una muestra ya analizada: {0}.'
     TablaRota        = 15, 'Sus tablas internas est&aacute;n da&ntilde;adas o manipuladas.'
-    # Procesos
     Hueco            = 90, '{0} no ejecuta el programa de su archivo: su c&oacute;digo est&aacute; en memoria suelta (process hollowing).'
     ModuloFalso      = 60, '{0} dice tener cargada {1}, pero esa memoria no viene de ning&uacute;n archivo. Tambi&eacute;n lo hacen algunos empaquetadores.'
     HiloSuelto       = 50, '{0} ejecuta c&oacute;digo que no viene de ning&uacute;n archivo: suele ser una DLL inyectada a mano. Tambi&eacute;n lo hacen algunos anticheats.'
     SvchostRaro      = 70, 'svchost.exe ({0}) no lo abri&oacute; Windows como servicio: es la forma habitual de esconder un programa dentro.'
-    # Sistema
     SinRaices        = 60, 'Faltan las ra&iacute;ces de Microsoft en el almac&eacute;n de certificados: alguien las borr&oacute;. Hasta que se restauren, casi todo parecer&aacute; mal firmado.'
     SistemaSinFirma  = 60, 'Ni siquiera {0} aparece firmada por Microsoft: el cat&aacute;logo de firmas no funciona o Windows est&aacute; alterado. No te f&iacute;es de los avisos de "sin firma".'
     ProveedorFirma   = 90, 'La comprobaci&oacute;n de firmas de Windows est&aacute; manipulada: {0} apunta a {1}. No te f&iacute;es de ninguna firma de este equipo.'
@@ -164,13 +149,11 @@ $TextoFirma = @{
     Error       = 'No se pudo comprobar';          Ausente     = 'El archivo ya no existe'
 }
 
-# Procesos de Windows que mas se imitan
 $ProcesosWindows = 'svchost','lsass','csrss','services','winlogon','wininit','smss','explorer','dwm','conhost',
     'taskhostw','taskhost','runtimebroker','sihost','ctfmon','spoolsv','searchindexer','searchhost','wmiprvse',
     'dllhost','rundll32','regsvr32','fontdrvhost','audiodg','securityhealthservice','securityhealthsystray',
     'smartscreen','msmpeng','backgroundtaskhost','userinit','logonui','lsaiso','wudfhost','sndvol','werfault'
 
-# Programas de Windows que si cargan DLL de otros: extensiones del explorador, miniaturas, instaladores, scripts...
 $CarganAjenas = 'explorer','dllhost','rundll32','regsvr32','prevhost','searchprotocolhost','searchfilterhost','searchindexer',
     'msiexec','taskhostw','taskhost','mmc','control','verclsid','wmiprvse','powershell','powershell_ise','cscript','wscript','mshta','installutil','regasm','w3wp'
 
@@ -181,10 +164,8 @@ $EntidadesConocidas = 'Microsoft|DigiCert|GlobalSign|Sectigo|COMODO|USERTRUST|Ve
 
 $ApisEscribir = 'WriteProcessMemory','NtWriteVirtualMemory','ZwWriteVirtualMemory'
 $ApisArrancar = 'CreateRemoteThread','CreateRemoteThreadEx','NtCreateThreadEx','RtlCreateUserThread','QueueUserAPC','NtQueueApcThread','SetThreadContext','Wow64SetThreadContext'
-# Indicios de lo mismo (va empaquetado): juntos suman como mucho 25
 $ReglasEmpaquetado = 'Rwx','Empaquetado','Empaquetador','PocosImports'
 
-# Archivos analizados a mano antes de escribir esto (SHA-256)
 $Conocidos = @{
     '354c830f5e46050d459cc28df09b98023bfde0b314e046d07fef919c8bfaad0e' = 'falso NVVideoEffects.dll con driver oculto'
     '905f6b9199adf81873b2a85eb58c95c417e3d0b2e82b7ccdec0af1e2cf80740d' = 'cargador wmihost.exe (WinDiag)'
@@ -201,13 +182,8 @@ $Conocidos = @{
     '58a26d70cd98535e9ce0d6180324f4944174472788a3d1c7e383183cb4a08ed8' = 'cargador que se esconde en svchost.exe'
 }
 
-# Certificados de NVIDIA filtrados por Lapsus$ en 2022 (numeros de serie: Neo23x0/signature-base)
 $SeriesRobadas = '43BB437D609866286DD839E1D00309F5','14781BC862E8DC503A559346F5DCC518'
 
-# ---------------------------------------------------------------------------
-# Lectura de PE, procesos y registro. C# 5, sin dependencias, para que compile
-# igual en PowerShell 5.1 y en 7.
-# ---------------------------------------------------------------------------
 $FuenteCs = @'
 using System;
 using System.Collections.Generic;
@@ -230,7 +206,6 @@ namespace DllGuard1
         public bool Escribible { get { return (Flags & 0x80000000) != 0; } }
     }
 
-    // Busca muchos textos en una sola pasada, en ANSI/UTF-8 y en UTF-16, sin distinguir mayusculas
     public sealed class Buscador
     {
         readonly byte[] min = new byte[256];
@@ -293,7 +268,7 @@ namespace DllGuard1
         public List<string> Dlls = new List<string>();
         public Dictionary<string, bool> Apis = new Dictionary<string, bool>(StringComparer.Ordinal);
         public List<string> Coincidencias = new List<string>();
-        public List<string> Mencionadas = new List<string>();   // APIs que aparecen como texto, sin importarlas
+        public List<string> Mencionadas = new List<string>();
         byte[] b;
         uint tamCabeceras;
         uint[] dirRva = new uint[16], dirTam = new uint[16];
@@ -517,7 +492,6 @@ namespace DllGuard1
 
     public static class Disco
     {
-        // Sin seguir enlaces, sin parar en carpetas sin permiso y sin descargar archivos que solo estan en la nube
         public static List<string> Buscar(string raiz, string[] extensiones, bool mirarTodo, List<string> sinPermiso)
         {
             Dictionary<string, bool> ext = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -540,7 +514,7 @@ namespace DllGuard1
                 {
                     try
                     {
-                        if (((int)File.GetAttributes(f) & 0x441000) != 0) continue; // sin conexion o solo en la nube
+                        if (((int)File.GetAttributes(f) & 0x441000) != 0) continue;
                         if (ext.ContainsKey(Path.GetExtension(f)) || (mirarTodo && EsPe(f))) r.Add(f);
                     }
                     catch (Exception) { }
@@ -566,7 +540,6 @@ namespace DllGuard1
             catch (Exception) { return false; }
         }
 
-        // Posicion de la firma incrustada en un PE, o 0 si no lleva
         public static int InicioFirma(byte[] b)
         {
             if (b.Length < 0x200 || b[0] != 0x4D || b[1] != 0x5A) return 0;
@@ -577,7 +550,6 @@ namespace DllGuard1
             return donde > 0x200 && tam > 8 && donde < b.Length ? donde : 0;
         }
 
-        // Huellas SHA-1 de la lista de raices de Microsoft: SEQUENCE { OCTET STRING(20), SET ... }
         public static List<string> Huellas(byte[] ctl)
         {
             List<string> r = new List<string>();
@@ -591,8 +563,8 @@ namespace DllGuard1
     public sealed class InfoProceso
     {
         public string[] Modulos;
-        public List<string> Falsos = new List<string>();   // modulos cuya memoria no sale de ningun archivo
-        public List<string> Hilos = new List<string>();    // hilos que empiezan en memoria suelta
+        public List<string> Falsos = new List<string>();
+        public List<string> Hilos = new List<string>();
     }
 
     public static class Procesos
@@ -617,7 +589,6 @@ namespace DllGuard1
         [DllImport("ntdll.dll")]
         static extern int NtQueryInformationThread(IntPtr h, int clase, out IntPtr valor, int n, IntPtr devueltos);
 
-        // Memoria reservada que no viene de cargar un archivo como programa. Solo se pregunta que es; no se lee su contenido.
         static bool EsSuelta(IntPtr h, IntPtr dir, out Region r)
         {
             r = new Region();
@@ -625,7 +596,6 @@ namespace DllGuard1
             return r.Estado == 0x1000 && r.Tipo != 0x1000000;
         }
 
-        // Modulos de 32 y 64 bits, e hilos. Devuelve null si Windows no deja leer el proceso.
         public static InfoProceso Leer(int pid, int[] hilos)
         {
             IntPtr h = OpenProcess(0x0410, false, pid);
@@ -654,7 +624,6 @@ namespace DllGuard1
                     string s = sb.ToString();
                     if (s.Length > 6 && s[5] == ':' && (s.StartsWith("\\??\\", StringComparison.Ordinal) || s.StartsWith("\\\\?\\", StringComparison.Ordinal))) s = s.Substring(4);
                     else if (s.StartsWith("\\SystemRoot\\", StringComparison.OrdinalIgnoreCase)) s = sis + s.Substring(11);
-                    // Un proceso de 32 bits ve SysWOW64 como si fuera System32
                     if (es32 && s.StartsWith(sis + "\\System32\\", StringComparison.OrdinalIgnoreCase))
                     {
                         string w = sis + "\\SysWOW64\\" + s.Substring(sis.Length + 10);
@@ -697,9 +666,6 @@ namespace DllGuard1
 }
 '@
 
-# ---------------------------------------------------------------------------
-# Utilidades
-# ---------------------------------------------------------------------------
 $Win         = "$env:SystemRoot".TrimEnd('\')
 $Archivos    = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
 $Hallazgos   = New-Object 'Collections.Generic.List[object]'
@@ -711,7 +677,6 @@ $CacheCadena = @{}
 $CacheOriginal = @{}
 $Cuenta      = @{ Procesos = 0; Prueba = '' }
 
-# Quita caracteres de control e invisibles: los nombres de archivo y los certificados los elige quien los crea
 function Limpia($Valor) { "$Valor" -replace '[\x00-\x1F\x7F-\x9F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]', '?' }
 
 function Get-Nivel([int]$Puntos) {
@@ -736,7 +701,6 @@ function Add-Hallazgo([string]$Regla, [object[]]$Datos = @(), [string]$Detalle =
 
 function Add-Limite([string]$Texto, [object[]]$Datos = @()) { $Limites.Add(((T $Texto) -f @($Datos | ForEach-Object { Limpia $_ }))) }
 
-# Un paso que falla no tumba el resto: queda anotado en el informe como algo que no se pudo mirar
 function Invoke-Paso([string]$Nombre, [scriptblock]$Bloque) {
     try { & $Bloque } catch { Add-Limite 'Fall&oacute; "{0}": {1}' @((T $Nombre), $_.Exception.Message) }
 }
@@ -759,7 +723,6 @@ function Get-Valor($Raiz, [string]$Clave, [string]$Nombre) {
     if ($k) { try { $k.GetValue($Nombre) } finally { $k.Close() } }
 }
 
-# De lo que guarda el registro (comillas, argumentos, \??\, \SystemRoot\...) a una ruta normal
 function Resolve-RutaImagen([string]$Texto) {
     $r = [Environment]::ExpandEnvironmentVariables($Texto.Trim()) -replace '^\\\?\?\\', '' -replace '^\\\\\?\\', ''
     if ($r -match '^"([^"]+)"') { $r = $Matches[1] }
@@ -775,7 +738,6 @@ function Test-EnWindows([string]$Camino) {
 }
 function Test-Volatil([string]$Camino) { $Camino -match '\\(Temp|Tmp|Downloads|Desktop|\$Recycle\.Bin|Users\\Public)\\' }
 
-# Puede escribir ahi cualquier usuario? Por SID, para que funcione con Windows en cualquier idioma
 function Test-Escribible([string]$Carpeta) {
     try { $permisos = (Get-Acl -LiteralPath $Carpeta).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) } catch { return $false }
     foreach ($p in $permisos) {
@@ -786,9 +748,6 @@ function Test-Escribible([string]$Carpeta) {
     $false
 }
 
-# ---------------------------------------------------------------------------
-# Certificados
-# ---------------------------------------------------------------------------
 $RaicesMicrosoft = @(
     'CDD4EEAE6000AC7F40C3802C171E30148030C072', 'A43489159A520F0D93D032CCAF37E7FE20A8B419', '3B1EFD3A66EA28B16697394703A72CA340A05BD5',
     '8F43288AD272F3103B6FB1428485EA3014C0BCFE', '06F1AA330B927B753A40E68CDF22E34BCBEF3352', '31F9FC8BA3805986B721EA7295C65B3A44534274',
@@ -813,7 +772,6 @@ function Get-Cadena($Cert, $Extra) {
     if ($Extra) { $ch.ChainPolicy.ExtraStore.AddRange($Extra) }
     [void]$ch.Build($Cert)
     $fin = $ch.ChainElements[$ch.ChainElements.Count - 1].Certificate
-    # Eslabon que dice venir de una entidad que no lo firmo. Windows marca igual las claves viejas de menos de 1024 bits: esas no cuentan
     $roto = $null
     foreach ($e in $ch.ChainElements) {
         $st = @($e.ChainElementStatus | ForEach-Object { "$($_.Status)" })
@@ -826,7 +784,6 @@ function Get-Cadena($Cert, $Extra) {
     }
 }
 
-# Windows guarda la lista de raices que publica Microsoft. Solo se usa si va firmada por Microsoft.
 function Import-ListaDeWindows {
     $k = $Hklm.OpenSubKey('SOFTWARE\Microsoft\SystemCertificates\AuthRoot\AutoUpdate')
     if (-not $k) { return }
@@ -864,7 +821,7 @@ function Read-Raices {
         foreach ($c in (Get-Almacen 'Root' $sitio)) {
             $Instaladas[$c.Thumbprint] = $true
             if ($Oficiales.Contains($c.Thumbprint)) { $NombresOficiales[$c.Subject] = $true }
-            elseif ($c.NotAfter.Year -ge 2010) { $extras[$c.Thumbprint] = $c }  # Windows trae alguna raiz caducada en 1999
+            elseif ($c.NotAfter.Year -ge 2010) { $extras[$c.Thumbprint] = $c }
         }
     }
     if (-not ($Instaladas.ContainsKey('3B1EFD3A66EA28B16697394703A72CA340A05BD5') -or $Instaladas.ContainsKey('8F43288AD272F3103B6FB1428485EA3014C0BCFE'))) {
@@ -877,7 +834,6 @@ function Read-Raices {
         $detalle = (T 'Huella {0}. Almac&eacute;n: {1}. Caduca el {2:yyyy-MM-dd}.') -f $c.Thumbprint, $o.Sitio, $c.NotAfter
         if ($o.Fecha.Year -gt 2000) { $detalle += (T ' Registrada el {0:yyyy-MM-dd HH:mm}.') -f $o.Fecha }
         if ($c.HasPrivateKey) { $detalle += T ' Su clave privada est&aacute; en este equipo: pudo crearse aqu&iacute;.' }
-        # Windows Update puede traer raices oficiales mas nuevas que esta lista: ahi no se habla de imitacion
         if ($o.Sitio -ne 'Windows Update' -and $NombresOficiales.ContainsKey($c.Subject)) { Add-Hallazgo 'RaizImitada' @($nombre) $detalle }
         elseif ($o.Sitio -ne 'Windows Update' -and $c.Subject -match $EntidadesConocidas) { Add-Hallazgo 'RaizParecida' @($nombre) $detalle }
         elseif ($o.Sitio -eq 'directiva') { Add-Hallazgo 'RaizMenor' @($nombre, (T 'la puso quien administra el equipo')) $detalle }
@@ -894,7 +850,6 @@ function Read-Raices {
     }
 }
 
-# Que DLL decide si una firma vale? Cambiarla en el registro hace que cualquier archivo parezca firmado
 function Read-ProveedoresFirma {
     $pe = '{C689AAB8-8E78-11D0-8C47-00C04FC295EE}'; $gen = '{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}'
     $previsto = @(
@@ -929,9 +884,6 @@ function Read-Arranque {
     }
 }
 
-# ---------------------------------------------------------------------------
-# Que mirar: procesos, servicios, drivers, autocarga y carpetas
-# ---------------------------------------------------------------------------
 function Read-Procesos {
     $cerrados = New-Object 'Collections.Generic.List[string]'
     foreach ($p in @(Get-Process)) {
@@ -954,8 +906,6 @@ function Read-Procesos {
     if ($Proceso -and -not $Cuenta.Procesos) { Add-Limite 'No pude leer ning&uacute;n proceso que coincida con: {0}.' @(($Proceso -join ', ')) }
 }
 
-# Los svchost de verdad los abre services.exe y llevan "-k grupo". Tambien los abren estos
-# programas legitimos (lista de las reglas Sigma, github.com/SigmaHQ/sigma)
 $AbrenSvchost = 'MsMpEng.exe', 'MRT.exe', 'ngen.exe', 'TiWorker.exe', 'rpcnet.exe', 'rpcnetp.exe', 'svchost.exe'
 function Read-Svchost {
     $todos = @(Get-CimInstance -ClassName Win32_Process)
@@ -1053,7 +1003,7 @@ function Read-Autocarga {
 function Read-Carpetas {
     $ext = '.dll', '.exe', '.sys', '.ocx', '.cpl', '.drv', '.scr', '.ax', '.acm', '.asi', '.node', '.com'
     $sinPermiso = New-Object 'Collections.Generic.List[string]'
-    $buscar = New-Object 'Collections.Generic.List[object]'   # carpeta, mirar tambien los que no tienen extension de programa
+    $buscar = New-Object 'Collections.Generic.List[object]'
     if ($Ruta) {
         foreach ($r in $Ruta) {
             $hay = @(Resolve-Path -LiteralPath $r -ErrorAction SilentlyContinue)
@@ -1067,7 +1017,6 @@ function Read-Carpetas {
         foreach ($d in "$Win\System32", "$Win\SysWOW64") { $buscar.Add(@($d, $false)) }
         foreach ($f in [IO.Directory]::GetFiles($Win)) { if ([IO.Path]::GetExtension($f) -in $ext) { [void](Add-Archivo $f 'carpeta') } }
         $buscar.Add(@("$Win\Temp", $true)); $buscar.Add(@([Environment]::GetFolderPath('Desktop'), $true))
-        # Escrita con nombre corto (USUARI~1) es la misma carpeta que ya sale mas abajo, en Users
         if ("$env:TEMP" -notmatch '~\d') { $buscar.Add(@("$env:TEMP", $true)) }
         $buscar.Add(@((Get-Descargas), $true))
         foreach ($u in [IO.Directory]::GetDirectories((Join-Path $env:SystemDrive '\Users'))) {
@@ -1097,9 +1046,6 @@ function Get-Descargas {
     if ([IO.Directory]::Exists($d)) { $d } else { "$env:TEMP" }
 }
 
-# ---------------------------------------------------------------------------
-# Firmas
-# ---------------------------------------------------------------------------
 function Get-Firmas([string[]]$Lista) {
     $res = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     $pool = [RunspaceFactory]::CreateRunspacePool(1, [Math]::Max(2, [Math]::Min(8, [Environment]::ProcessorCount)))
@@ -1132,7 +1078,6 @@ function Get-Firmas([string[]]$Lista) {
     , $res
 }
 
-# Lo firmado por catalogo (casi todos los drivers) no lleva dentro los certificados intermedios: estan en los .cat de Windows
 function Get-Intermedios {
     if (-not $CacheCadena.ContainsKey('catalogos')) {
         $todos = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
@@ -1151,14 +1096,12 @@ function Get-Intermedios {
     , $CacheCadena['catalogos']
 }
 
-# Traduce lo que dice Windows y le anade lo que Windows no mira: de que raiz viene la confianza
 function Resolve-Firma($S) {
     $r = [pscustomobject]@{ Estado = 'SinFirma'; Firmante = ''; Raiz = ''; Emisor = ''; EsMicrosoft = $false; Serie = ''; Tipo = $S.Tipo; Mensaje = $S.Mensaje }
     if (-not $S.Cert) {
         if ($S.Estado -eq 'HashMismatch') { $r.Estado = 'Alterado' } elseif ($S.Estado -eq 'Error') { $r.Estado = 'Error' }
         return $r
     }
-    # Archivo de Windows firmado por Microsoft: lo certifica el propio Windows contra las claves de Microsoft
     if ($S.Estado -eq 'Valid' -and $S.Sistema) {
         $r.Estado = 'Microsoft'; $r.EsMicrosoft = $true; $r.Firmante = Get-NombreCert $S.Cert; $r.Raiz = 'Microsoft'; $r.Serie = $S.Cert.SerialNumber
         return $r
@@ -1186,7 +1129,6 @@ function Resolve-Firma($S) {
     $r
 }
 
-# Prueba de verdad: altero una copia de un archivo firmado y miro si Windows se da cuenta
 function Test-ComprobadorFirmas([string]$Carpeta) {
     $candidatos = @('kernel32.dll', 'ntdll.dll', 'advapi32.dll', 'crypt32.dll', 'wintrust.dll' | ForEach-Object { "$Win\System32\$_" })
     $candidatos += @($Archivos.Values | Where-Object { $_.Firma -and $_.Firma.Estado -eq 'Microsoft' } | Select-Object -First 200 | ForEach-Object { $_.Ruta })
@@ -1210,12 +1152,10 @@ function Test-ComprobadorFirmas([string]$Carpeta) {
     Add-Limite 'No encontr&eacute; con qu&eacute; poner a prueba la comprobaci&oacute;n de firmas.'
 }
 
-# Si lo mas basico de Windows no sale firmado, el resto de avisos de "sin firma" no vale nada
 function Test-FirmasDeWindows {
     foreach ($n in 'kernel32.dll', 'user32.dll') { if (-not (Test-OriginalMicrosoft $n)) { Add-Hallazgo 'SistemaSinFirma' @($n); return } }
 }
 
-# La DLL de System32 con ese nombre es de Microsoft? (vulkan-1.dll u OpenCL.dll, por ejemplo, no lo son)
 function Test-OriginalMicrosoft([string]$Nombre) {
     if (-not $CacheOriginal.ContainsKey($Nombre)) {
         $si = $false
@@ -1233,9 +1173,6 @@ function Test-OriginalMicrosoft([string]$Nombre) {
     $CacheOriginal[$Nombre]
 }
 
-# ---------------------------------------------------------------------------
-# Puntuacion
-# ---------------------------------------------------------------------------
 function Get-Lista($Claves, [int]$Max = 4) {
     $t = @($Claves | Sort-Object)
     $s = ($t | Select-Object -First $Max) -join ', '
@@ -1250,9 +1187,8 @@ function Measure-Archivo($A) {
     if ($f.Estado -eq 'Ausente') { Add-Motivo $A 'Desaparecido' @($abiertos); return }
     $fiable = $f.Estado -in 'Microsoft', 'Valida'
     $enWin = Test-EnWindows $A.Ruta
-    # .NET genera estas DLL en cada equipo, siempre sin firma
     $nativa = $enWin -and $A.Ruta -match '\\assembly\\NativeImages_'
-    if (-not $fiable -and $pe -and -not $pe.EsPe -and -not $pe.Error) { return }   # no es un ejecutable de verdad
+    if (-not $fiable -and $pe -and -not $pe.EsPe -and -not $pe.Error) { return }
 
     switch ($f.Estado) {
         'Alterado'    { Add-Motivo $A 'Alterado' @($(if ($f.Firmante) { $f.Firmante } else { 'su autor' })) }
@@ -1269,7 +1205,6 @@ function Measure-Archivo($A) {
     if ($nativa -and $f.Estado -eq 'SinFirma') { return }
     if ($f.Serie -in $SeriesRobadas -and $pe -and -not $pe.FechaEsHash -and $pe.Fecha -gt 1646092800) { Add-Motivo $A 'CertRobado' }
 
-    # Suplantacion de nombres
     if ($nombre -match '[\u200B-\u200F\u202A-\u202E\u2066-\u2069]') { Add-Motivo $A 'NombreInvisible' }
     if (-not $enWin -and -not $f.EsMicrosoft -and $extension -ne '.exe' -and $NombresSistema.Contains($nombre) -and (Test-OriginalMicrosoft $nombre)) {
         if ($fiable) { Add-Motivo $A 'SuplantaFirmada' @($nombre, $f.Firmante) }
@@ -1282,13 +1217,11 @@ function Measure-Archivo($A) {
     }
     if ($fiable) { return }
 
-    # A partir de aqui, solo archivos sin firma fiable
     if ($f.Firmante -match 'Microsoft') { Add-Motivo $A 'FirmanteFalso' @($f.Firmante) }
     $empresa = "$(if ($A.Version) { $A.Version.CompanyName })"
     if ($empresa -match 'Microsoft') { Add-Motivo $A 'DiceMicrosoft' }
     else { foreach ($m in $MarcasQueFirman) { if ($empresa -like "*$m*") { Add-Motivo $A 'DiceMarca' @($empresa); break } } }
 
-    # Sitio
     if ($enWin) { Add-Motivo $A 'EnWindows' } elseif (Test-Volatil $A.Ruta) { Add-Motivo $A 'Volatil' }
     if ($extension -notin '.dll', '.exe', '.sys', '.ocx', '.cpl', '.drv', '.scr', '.ax', '.acm', '.asi', '.node', '.com', '.tmp', '.mui', '.efi', '.pyd', '.xll', '.bin') {
         Add-Motivo $A 'Disfraz' @($extension)
@@ -1297,7 +1230,6 @@ function Measure-Archivo($A) {
     if ($info.Attributes -band [IO.FileAttributes]::Hidden) { Add-Motivo $A 'Oculto' }
     if (($A.Procesos.Count -or $A.Marcas.Count -or $enWin) -and $info.CreationTime -gt $Inicio.AddDays(-7)) { Add-Motivo $A 'Reciente' @($info.CreationTime.ToString('yyyy-MM-dd HH:mm')) }
 
-    # Uso
     if ($A.Procesos.Count) {
         Add-Motivo $A 'Cargado' @($abiertos)
         foreach ($exe in @($A.Procesos.Values | Sort-Object -Unique)) {
@@ -1315,7 +1247,6 @@ function Measure-Archivo($A) {
     foreach ($m in 'Autocarga', 'Driver', 'Servicio', 'ComUsuario') { if ($A.Marcas.ContainsKey($m)) { Add-Motivo $A $m @($A.Marcas[$m]) } }
     if (-not $pe -or -not $pe.EsPe) { return }
 
-    # Interior
     $rwx = @($pe.Secciones | Where-Object { $_.Ejecutable -and $_.Escribible } | ForEach-Object { $_.Nombre })
     if ($rwx.Count) { Add-Motivo $A 'Rwx' @(($rwx -join ', ')) }
     $densa = @($pe.Secciones | Where-Object { $_.Ejecutable -and $_.TamDisco -ge 4096 -and $_.Entropia -ge 7.2 } | Select-Object -First 1)
@@ -1343,12 +1274,6 @@ function Measure-Archivo($A) {
     if ($suma -gt 25) { $A.Puntos -= $suma - 25 }
 }
 
-# ---------------------------------------------------------------------------
-# Raices publicas conocidas (huella SHA-1). Fuentes: listas de Microsoft publicadas en
-# github.com/dotnet/sdk (src/Layout/redist/trustedroots, commit e0fd7eb, 2026-12-22), la
-# lista de raices de Windows de febrero de 2024 y la de Mozilla. Las mas nuevas se leen
-# de la lista firmada por Microsoft que guarda el propio Windows.
-# ---------------------------------------------------------------------------
 $ListaRaices = @'
 010C0695A6981914FFBF5FC6B0B695EA29E912A6 0119E81BE9A14CD8E22F40AC118C687ECBA3F4D8 016897E1A0B8F2C3B134665C20A727B7A158E28F 022D0582FA88CE140C0679DE7F1410E945D7A56D
 027268293E5F5D17AAA4B3C3E6361E1F92575EAA 02FAF3E291435468607857694DF5E45B68851868 039EEDB80BE7A03C6953893B20D2D9323A4C2AFD 0409565B77DA582E6495AC0060A72354E64B0192
@@ -1483,9 +1408,6 @@ FE45659B79035B98A161B5512EACDA580948224D FEB8C432DCF9769ACEAE3DD8908FFD288665647
 FFBDCDE782C8435E3C6F26865CCAA83A455BC30A
 '@
 
-# ---------------------------------------------------------------------------
-# Informes
-# ---------------------------------------------------------------------------
 function Get-Detalle($A) {
     $pe = $A.Pe; $l = New-Object 'Collections.Generic.List[object]'
     $l.Add(@('Firma', ((T $TextoFirma[$A.Firma.Estado]) + $(if ($A.Firma.Firmante) { ' - ' + (Limpia $A.Firma.Firmante) }))))
@@ -1543,7 +1465,6 @@ function Write-InformeTxt([string]$Archivo) {
     Write-Texto $Archivo $s.ToString()
 }
 
-# Excel ejecuta como formula lo que empieza por = + - @: se neutraliza con un apostrofo
 function Get-Celda($Valor) {
     $v = Limpia $Valor
     if ($v -match '^[=+\-@]') { $v = "'$v" }
@@ -1629,9 +1550,6 @@ q.addEventListener('input',f);c.forEach(function(x){x.addEventListener('change',
     Write-Texto $Archivo $s.ToString()
 }
 
-# ---------------------------------------------------------------------------
-# Principal
-# ---------------------------------------------------------------------------
 if (-not ('DllGuard1.Pe' -as [type])) { Add-Type -TypeDefinition $FuenteCs -Language CSharp }
 
 $esAdmin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -1712,7 +1630,6 @@ if ($noLeidos) { Add-Limite 'Archivos que no se pudieron analizar por dentro, po
 $Marcados = @($Archivos.Values | Where-Object { $_.Puntos -gt 0 } | Sort-Object @{ Expression = 'Puntos'; Descending = $true }, Ruta)
 $Hallazgos = @($Hallazgos | Sort-Object @{ Expression = 'Puntos'; Descending = $true })
 
-# Resumen
 $total = @{}; foreach ($n in 'CRITICO', 'ALTO', 'MEDIO', 'BAJO') { $total[$n] = @($Marcados + $Hallazgos | Where-Object { $_.Nivel -eq $n }).Count }
 $dur = (Get-Date) - $Inicio
 function Get-Plural([int]$N, [string]$Uno, [string]$Varios) { "$N $(T $(if ($N -eq 1) { $Uno } else { $Varios }))" }

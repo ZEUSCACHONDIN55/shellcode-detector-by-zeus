@@ -59,7 +59,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 }
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.0'
+$Version = '1.1'
 $Inicio = Get-Date
 
 $Reglas = @{
@@ -69,7 +69,7 @@ $Reglas = @{
     RaizFalsa        = 60, 'La firma solo vale en este equipo, porque conf&iacute;a en la ra&iacute;z "{0}", que no est&aacute; en las listas p&uacute;blicas de Microsoft ni de Mozilla.'
     NoConfiable      = 35, 'Lleva un certificado en el que Windows no conf&iacute;a ("{0}").'
     Rechazada        = 30, 'Windows rechaza la firma de {0}: {1}'
-    Incompleta       = 15, 'Windows acepta la firma de {0}, pero no pude ver de qu&eacute; ra&iacute;z viene.'
+    Incompleta       = 5,  'Windows acepta la firma de {0}, pero no pude ver de qu&eacute; ra&iacute;z viene.'
     Caducada         = 5,  'La firma de {0} ha caducado.'
     SinFirma         = 10, 'No tiene firma digital.'
     Ilegible         = 5,  'No se pudo comprobar la firma: {0}'
@@ -78,7 +78,10 @@ $Reglas = @{
     DiceMicrosoft    = 20, 'En sus propiedades dice ser de Microsoft, pero no lleva su firma.'
     DiceMarca        = 10, 'En sus propiedades dice ser de {0}, pero no lleva su firma.'
     KnownDll         = 50, 'Se llama como {0}, una DLL protegida de Windows que solo deber&iacute;a cargarse desde System32.'
-    SuplantaSistema  = 35, 'Se llama como {0}, una DLL de Windows, pero est&aacute; fuera de su carpeta y no es de Microsoft (DLL hijacking).'
+    SuplantaSistema  = 35, 'Se llama como {0}, una DLL de Windows, pero est&aacute; fuera de su carpeta y no es de Microsoft (DLL hijacking). Tambi&eacute;n lo hacen mods como ReShade, DXVK o los ASI loader.'
+    CopiaHabitual    = 0,  'Se llama como {0}, que tambi&eacute;n est&aacute; en Windows, pero por dentro es la aut&eacute;ntica: muchos programas llevan su propia copia.'
+    CopiaDisco       = 0,  'Es una copia sacada del Windows de otro disco ({0}): su firma solo se puede comprobar all&iacute;.'
+    Restos           = 0,  'Son restos de un programa: al archivo le falta una parte y Windows no puede ejecutarlo.'
     SuplantaFirmada  = 15, 'Se llama como {0}, una DLL de Windows, aunque la firma {1}.'
     Proxy            = 20, 'Reenv&iacute;a {0} de sus {1} funciones a "{2}": es una DLL proxy.'
     ExeFalso         = 45, 'Se llama como {0}, un proceso de Windows, pero no est&aacute; en su carpeta ni es de Microsoft.'
@@ -86,6 +89,7 @@ $Reglas = @{
     EnWindows        = 20, 'Est&aacute; en la carpeta de Windows, donde casi todo va firmado.'
     Volatil          = 10, 'Est&aacute; en una carpeta de paso (Temp, Descargas, Escritorio o papelera).'
     Disfraz          = 25, 'Es un ejecutable con la extensi&oacute;n cambiada ("{0}").'
+    ExtensionRara    = 5,  'Es un ejecutable con una extensi&oacute;n poco habitual ("{0}").'
     NombreInvisible  = 40, 'Su nombre lleva caracteres invisibles que cambian c&oacute;mo se ve.'
     Oculto           = 10, 'Est&aacute; marcado como oculto.'
     Reciente         = 10, 'Es reciente: se cre&oacute; el {0}.'
@@ -99,18 +103,25 @@ $Reglas = @{
     ComUsuario       = 15, 'Est&aacute; registrado como componente COM solo para este usuario ({0}).'
     Rwx              = 15, 'Tiene secciones que se pueden escribir y ejecutar a la vez ({0}).'
     Empaquetado      = 15, 'Su c&oacute;digo est&aacute; cifrado o comprimido (entrop&iacute;a {0} en {1}).'
-    Empaquetador     = 10, 'Usa el empaquetador {0}.'
+    Empaquetador     = 5,  'Est&aacute; comprimido con {0}, un empaquetador corriente.'
+    Protector        = 25, 'Est&aacute; protegido con {0}, que impide ver qu&eacute; hace por dentro.'
     PocosImports     = 10, 'Solo declara {0} funciones de Windows y busca el resto al arrancar.'
-    Inyeccion        = 30, 'Puede meter c&oacute;digo en otros procesos ({0}). Tambi&eacute;n lo hacen Chromium, Electron y los depuradores.'
+    Inyeccion        = 30, 'Puede meter c&oacute;digo en otros procesos ({0}). Tambi&eacute;n lo hacen los depuradores y las bibliotecas de ganchos.'
+    InyeccionNormal  = 5,  'Puede escribir en otros procesos ({0}), algo normal en {1}.'
+    InyectorDll      = 45, 'Es una DLL que casi no ofrece funciones a otros programas y s&iacute; mete c&oacute;digo en otros procesos ({0}): patr&oacute;n de inyector.'
     InyectorCom      = 45, 'Se registra como componente COM (DllRegisterServer) pero apenas exporta nada m&aacute;s y s&iacute; mete c&oacute;digo en otros procesos ({0}): patr&oacute;n de inyector que se lanza con regsvr32.'
-    LeeMemoria       = 10, 'Abre otros procesos para leer su memoria ({0}): propio de trampas que leen la partida. Tambi&eacute;n lo hacen depuradores y antivirus.'
-    EscondeCaptura   = 20, 'Se esconde de las capturas de pantalla y las grabaciones (SetWindowDisplayAffinity): t&iacute;pico de men&uacute;s superpuestos de trampas para no salir en los v&iacute;deos ni en las capturas del anticheat.'
+    Vaciado          = 15, 'Puede vaciar un proceso ajeno para ponerse en su lugar ({0}).'
+    LeeMemoria       = 5,  'Puede leer o cambiar la memoria de otros procesos (OpenProcess + {0}). Tambi&eacute;n lo hacen depuradores, antivirus y herramientas del sistema.'
+    EscondeCaptura   = 5,  'Puede esconderse de las capturas de pantalla y las grabaciones (SetWindowDisplayAffinity).'
+    PatronTrampa     = 35, 'Junta varias piezas propias de un men&uacute; de trampas: {0}.'
     PdbSospechoso    = 30, 'La ruta con la que se compil&oacute; delata su prop&oacute;sito: "{0}".'
     CargaDriver      = 15, 'Puede instalar drivers ({0}).'
-    DriverDentro     = 35, 'Lleva un driver de kernel dentro.'
+    DriverDentro     = 25, 'Lleva un driver de kernel dentro.'
     PeDentro         = 10, 'Lleva {0} ejecutable(s) dentro.'
-    Trampas          = 30, 'Contiene texto t&iacute;pico de trampas: {0}.'
-    Menu             = 10, 'Incluye piezas de men&uacute;s superpuestos o ganchos: {0}.'
+    Trampas          = 35, 'Contiene texto t&iacute;pico de trampas: {0}.'
+    TrampaSuelta     = 10, 'Contiene una palabra que tambi&eacute;n usan las trampas: {0}.'
+    Menu             = 5,  'Dibuja sus men&uacute;s con {0}, como muchas trampas y tambi&eacute;n programas normales.'
+    Ganchos          = 10, 'Lleva una biblioteca de ganchos ({0}), que sirve para cambiar lo que hacen otras funciones del programa donde se carga.'
     TusCadenas       = 40, 'Contiene texto de tu lista: {0}.'
     Jvm              = 30, 'Lee las estructuras internas de Java: propio de trampas de Minecraft inyectadas.'
     Conocido         = 80, 'Coincide por hash con una muestra ya analizada: {0}.'
@@ -162,15 +173,29 @@ $CarganAjenas = 'explorer','dllhost','rundll32','regsvr32','prevhost','searchpro
     'msiexec','taskhostw','taskhost','mmc','control','verclsid','wmiprvse','powershell','powershell_ise','cscript','wscript','mshta','installutil','regasm','w3wp'
 
 $TextoTrampas = 'aimbot','triggerbot','wallhack','silent aim','silentaim','magic bullet','no recoil','norecoil',
-    'ragebot','rage bot','legitbot','legit bot','skinchanger','skin changer','bunnyhop','no spread','nospread','unknowncheats'
-$TextoMenu    = 'Dear ImGui','MH_CreateHook','MinHook','imgui_impl_dx11','imgui_impl_win32','kiero'
+    'ragebot','rage bot','legitbot','legit bot','skinchanger','skin changer','unknowncheats'
+$TextoMenu    = 'Dear ImGui','imgui_impl_dx11','imgui_impl_win32'
+$TextoGanchos = 'MH_CreateHook','MH_ERROR_','MinHook.','\minhook','/minhook'
+$TextoChromium = 'third_party\crashpad','third_party/crashpad','sandbox\win\src','sandbox/win/src','NODE_PENDING_DEPRECATION'
+$CopiasHabituales = @{
+    'vulkan-1.dll' = 'VK_LOADER_DEBUG', 100; 'icuuc.dll' = 'icudt', 100; 'icuin.dll' = 'icudt', 100; 'icu.dll' = 'icudt', 100; 'opencl.dll' = 'Khronos\OpenCL\Vendors', 50
+    'dxcompiler.dll' = 'dx.op.', 1; 'onnxruntime.dll' = 'ai.onnx.ml', 1; 'newtonsoft.json.dll' = 'Newtonsoft.Json.Linq', 0; 'opengl32.dll' = 'GALLIUM_DRIVER', 300
+}
 $MarcasQueFirman = 'NVIDIA','Google','Intel','Advanced Micro Devices','Realtek','Valve','Adobe','Mozilla','Discord','Rockstar','Epic Games'
 $EntidadesConocidas = 'Microsoft|DigiCert|GlobalSign|Sectigo|COMODO|USERTRUST|VeriSign|Symantec|Thawte|GeoTrust|Entrust|GoDaddy|Certum|Google Trust|ISRG'
 
 $ApisEscribir = 'WriteProcessMemory','NtWriteVirtualMemory','ZwWriteVirtualMemory'
 $ApisArrancar = 'CreateRemoteThread','CreateRemoteThreadEx','NtCreateThreadEx','RtlCreateUserThread','QueueUserAPC','NtQueueApcThread','SetThreadContext','Wow64SetThreadContext'
+$ApisReservar = 'VirtualAllocEx','VirtualAllocExNuma','NtAllocateVirtualMemory','ZwAllocateVirtualMemory','NtMapViewOfSection','ZwMapViewOfSection'
+$ApisVaciar = 'NtUnmapViewOfSection','ZwUnmapViewOfSection'
 $ApisLeer = 'OpenProcess','ReadProcessMemory','SetWindowDisplayAffinity'
-$ReglasEmpaquetado = 'Rwx','Empaquetado','Empaquetador','PocosImports'
+$ReglasEmpaquetado = 'Rwx','Empaquetado','PocosImports'
+$ReglasDebiles = 'SinFirma','Ilegible','Caducada','Incompleta','DiceMarca','Volatil','Reciente','Cargado','Sideload','CopiaHabitual','CopiaDisco','Restos','ExtensionRara',
+    'Rwx','PocosImports','Empaquetador','PeDentro','CargaDriver','InyeccionNormal','LeeMemoria','EscondeCaptura','Menu','TrampaSuelta'
+
+$ExtensionesPrograma = '.dll','.exe','.sys','.ocx','.cpl','.drv','.scr','.ax','.acm','.asi','.node','.com','.tmp','.mui','.efi','.pyd','.xll','.bin','.winmd','.vst3'
+$ExtensionesDato = '.dat','.txt','.log','.jpg','.jpeg','.png','.gif','.bmp','.ico','.webp','.pdf','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.rtf','.csv','.xml','.json',
+    '.ini','.cfg','.conf','.config','.htm','.html','.css','.js','.md','.zip','.rar','.7z','.gz','.mp3','.mp4','.wav','.ogg','.avi','.mkv','.ttf','.otf','.db','.sqlite','.pf','.lnk','.url'
 
 $Conocidos = @{
     '354c830f5e46050d459cc28df09b98023bfde0b314e046d07fef919c8bfaad0e' = 'falso NVVideoEffects.dll con driver oculto'
@@ -218,19 +243,22 @@ namespace DllGuard1
         readonly List<int>[] indice = new List<int>[65536];
         readonly List<byte[]> patrones = new List<byte[]>();
         readonly List<string> textos = new List<string>();
+        readonly List<bool> anchos = new List<bool>();
+        readonly bool entera;
 
-        public Buscador(string[] cadenas)
+        public Buscador(string[] cadenas, bool palabraEntera)
         {
+            entera = palabraEntera;
             for (int i = 0; i < 256; i++) min[i] = (byte)(i >= 'A' && i <= 'Z' ? i + 32 : i);
             foreach (string c in cadenas ?? new string[0])
             {
                 if (c == null || c.Length < 3) continue;
-                Anotar(c, Encoding.UTF8.GetBytes(c));
-                Anotar(c, Encoding.Unicode.GetBytes(c));
+                Anotar(c, Encoding.UTF8.GetBytes(c), false);
+                Anotar(c, Encoding.Unicode.GetBytes(c), true);
             }
         }
 
-        void Anotar(string texto, byte[] p)
+        void Anotar(string texto, byte[] p, bool ancho)
         {
             for (int i = 0; i < p.Length; i++) p[i] = min[p[i]];
             int k = p[0] << 8 | p[1];
@@ -238,6 +266,14 @@ namespace DllGuard1
             indice[k].Add(patrones.Count);
             patrones.Add(p);
             textos.Add(texto);
+            anchos.Add(ancho);
+        }
+
+        bool Sigue(byte[] b, int i, bool ancho)
+        {
+            if (i >= b.Length || (ancho && (i + 1 >= b.Length || b[i + 1] != 0))) return false;
+            int c = min[b[i]];
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
         }
 
         public List<string> Buscar(byte[] b)
@@ -254,7 +290,7 @@ namespace DllGuard1
                     if (i + p.Length > b.Length) continue;
                     int j = 2;
                     while (j < p.Length && min[b[i + j]] == p[j]) j++;
-                    if (j == p.Length && !r.Contains(textos[n])) r.Add(textos[n]);
+                    if (j == p.Length && !(entera && Sigue(b, i + j, anchos[n])) && !r.Contains(textos[n])) r.Add(textos[n]);
                 }
             }
             return r;
@@ -266,7 +302,7 @@ namespace DllGuard1
         const long MaxBytes = 200L * 1024 * 1024;
         public string Ruta, Error, Sha256, Pdb, Reenvio;
         public long Tamano;
-        public bool EsPe, Es64, EsDll, EsNativo, EsNet, DriverDentro, TablaRota, FechaEsHash, RegistroCom;
+        public bool EsPe, Es64, EsDll, EsNativo, EsNet, DriverDentro, TablaRota, FechaEsHash, RegistroCom, Cortado;
         public int NumExports, NumReenvios, NumImports, PesDentro;
         public uint Fecha;
         public double Entropia;
@@ -282,7 +318,7 @@ namespace DllGuard1
         public static Pe[] LeerVarios(string[] rutas, string[] cadenas, string[] apis, int hilos)
         {
             Pe[] r = new Pe[rutas.Length];
-            Buscador bus = new Buscador(cadenas), busApis = new Buscador(apis);
+            Buscador bus = new Buscador(cadenas, false), busApis = new Buscador(apis, true);
             ParallelOptions o = new ParallelOptions();
             o.MaxDegreeOfParallelism = Math.Max(1, hilos);
             Parallel.For(0, rutas.Length, o, delegate(int i) { r[i] = Leer(rutas[i], bus, busApis); });
@@ -310,7 +346,7 @@ namespace DllGuard1
                 p.Analizar();
                 if (p.EsPe) { p.Coincidencias = bus.Buscar(p.b); p.Mencionadas = busApis.Buscar(p.b); }
             }
-            catch (EndOfStreamException) { p.TablaRota = true; }
+            catch (EndOfStreamException) { p.TablaRota = true; p.Cortado = true; }
             catch (Exception e) { p.Error = e.Message; }
             finally { p.b = null; }
             return p;
@@ -346,6 +382,7 @@ namespace DllGuard1
                 s.Flags = U32(t + 36);
                 if (s.Offset < b.Length) s.Entropia = Ent(s.Offset, Math.Min((long)s.TamDisco, b.Length - (long)s.Offset));
                 Secciones.Add(s);
+                if (s.TamDisco > 0 && (long)s.Offset + s.TamDisco - Tamano >= 4096) Cortado = true;
             }
             Intentar(Importaciones);
             Intentar(ImportacionesDiferidas);
@@ -723,7 +760,7 @@ function Add-Archivo([string]$Camino, [string]$Origen) {
     $a = $null
     if (-not $Archivos.TryGetValue($Camino, [ref]$a)) {
         $a = [pscustomobject]@{ Ruta = $Camino; Origenes = @{}; Procesos = @{}; Marcas = @{}; Firma = $null; Pe = $null; Version = $null
-            Puntos = 0; Nivel = 'OK'; Reglas = (New-Object 'Collections.Generic.List[string]'); Motivos = (New-Object 'Collections.Generic.List[string]') }
+            Puntos = 0; Nivel = 'OK'; Reglas = (New-Object 'Collections.Generic.List[string]'); Motivos = (New-Object 'Collections.Generic.List[string]'); Copias = (New-Object 'Collections.Generic.List[string]') }
         $Archivos[$Camino] = $a
     }
     $a.Origenes[$Origen] = $true
@@ -1194,6 +1231,45 @@ function Get-Lista($Claves, [int]$Max = 4) {
     $s
 }
 
+function Test-Usa($Pe, [string]$Api) { $Pe.Apis.ContainsKey($Api) -or $Pe.Mencionadas.Contains($Api) }
+
+function Get-RutaOriginal([string]$Camino) {
+    if ($Camino -match '\\([A-Za-z])\\((?:Windows|Users|ProgramData|Program Files(?: \(x86\))?)\\.+)$') { '{0}:\{1}' -f $Matches[1].ToUpper(), $Matches[2] }
+}
+
+function Get-Rasgos($Pe, [string]$Extension) {
+    $c = $Pe.Coincidencias
+    $chromium = @($c | Where-Object { $_ -in $TextoChromium }).Count -gt 0
+    $vacia = @($ApisVaciar | Where-Object { $Pe.Apis.ContainsKey($_) -or ($Pe.EsNet -and $Pe.Mencionadas.Contains($_)) })
+    $escribe = @($ApisEscribir | Where-Object { Test-Usa $Pe $_ })
+    $arranca = @($ApisArrancar | Where-Object { Test-Usa $Pe $_ })
+    $declara = @($escribe + $arranca | Where-Object { $Pe.Apis.ContainsKey($_) })
+    $reserva = $vacia.Count -or @($ApisReservar | Where-Object { Test-Usa $Pe $_ }).Count
+    $r = @{ Inyecta = ''; Vacia = ''; Toca = ''; Normal = ''; Comprimido = ''; Protegido = ''; Instala = ''; Esconde = (Test-Usa $Pe 'SetWindowDisplayAffinity'); PdbFeo = $false
+        Mias = @($c | Where-Object { $_ -in $MisCadenas }); Trampas = @($c | Where-Object { $_ -in $TextoTrampas }); Menu = @($c | Where-Object { $_ -in $TextoMenu }); Ganchos = @($c | Where-Object { $_ -in $TextoGanchos }) }
+
+    if ($escribe.Count -and $arranca.Count -and $reserva) { $r.Inyecta = "$($escribe[0]) + $($arranca[0])"; $r.Vacia = "$($vacia | Select-Object -First 1)" }
+    if (-not $c.Contains('Go buildinf:') -and (Test-Usa $Pe 'OpenProcess')) { $r.Toca = "$('ReadProcessMemory', 'WriteProcessMemory' | Where-Object { Test-Usa $Pe $_ } | Select-Object -First 1)" }
+
+    foreach ($s in $Pe.Secciones) {
+        if ($s.Nombre -match '^(\.vmp\d|\.themida|\.winlice|\.enigma\d)$') { $r.Protegido = $s.Nombre }
+        elseif ($s.Nombre -match '^UPX\d$') { if ($c.Contains('UPX!')) { $r.Comprimido = 'UPX' } else { $r.Protegido = 'un UPX alterado' } }
+        elseif ($s.Nombre -match '^\.(MPRESS\d|aspack|petite)$') { $r.Comprimido = $s.Nombre }
+        elseif ($s.Nombre -eq '.bind') { $r.Comprimido = 'SteamStub' }
+    }
+    if ($Pe.EsNet -and $c.Contains('ConfusedByAttribute')) { $r.Protegido = 'ConfuserEx' }
+    $r.Instala = "$('NtLoadDriver', 'ZwLoadDriver' | Where-Object { $Pe.Apis.ContainsKey($_) } | Select-Object -First 1)"
+    if (-not $r.Instala -and $Pe.Apis.ContainsKey('DeviceIoControl') -and ($Pe.Apis.ContainsKey('CreateServiceA') -or $Pe.Apis.ContainsKey('CreateServiceW'))) { $r.Instala = 'CreateService + DeviceIoControl' }
+    $r.PdbFeo = "$($Pe.Pdb)" -match '(?i)(cheat|aimbot|wallhack|triggerbot|spoofer|manual.?map|dll.?inject|[\\/]injector\.pdb$|(uac|anti.?cheat|eac|vac|vanguard|battleye).?bypass)'
+    $r.Fuerte = $r.Mias.Count -or $r.Trampas.Count -gt 1 -or $r.Menu.Count -or $r.Ganchos.Count -or $r.PdbFeo -or $r.Protegido -or $r.Comprimido -or $Pe.Apis.ContainsKey('gHotSpotVMStructs') -or ($Pe.DriverDentro -and -not $Pe.EsNativo) -or $Conocidos.ContainsKey("$($Pe.Sha256)")
+    if (-not $r.Fuerte) {
+        if ($chromium) { $r.Normal = 'programas hechos con Chromium, Electron o Node' }
+        elseif ($Extension -eq '.pyd') { $r.Normal = T 'm&oacute;dulos de Python' }
+        elseif (($Pe.EsDll -or -not $Pe.EsNet) -and -not $declara.Count -and $arranca.Count -ge 5) { $r.Normal = 'bibliotecas que citan todas las funciones de Windows' }
+    }
+    $r
+}
+
 function Measure-Archivo($A) {
     $f = $A.Firma; $pe = $A.Pe
     $nombre = [IO.Path]::GetFileName($A.Ruta); $sinExt = [IO.Path]::GetFileNameWithoutExtension($A.Ruta); $extension = [IO.Path]::GetExtension($A.Ruta)
@@ -1204,8 +1280,16 @@ function Measure-Archivo($A) {
     $nativa = $enWin -and $A.Ruta -match '\\assembly\\NativeImages_'
     if (-not $fiable -and $pe -and -not $pe.EsPe -and -not $pe.Error) { return }
 
+    $ra = $(if ($pe -and $pe.EsPe) { Get-Rasgos $pe $extension } else { $null })
+    $enUso = $A.Procesos.Count -or $A.Marcas.Count
+    $original = $(if (-not $enUso) { Get-RutaOriginal $A.Ruta } else { '' })
+    $deOtroWindows = $original -match '^[A-Z]:\\Windows\\(?!Temp\\)'
+    $habitual = $CopiasHabituales[$nombre]
+    $autentica = $habitual -and $ra -and $pe.Coincidencias.Contains($habitual[0]) -and $pe.NumExports -ge $habitual[1] -and -not $pe.NumReenvios -and -not $ra.Fuerte -and -not $ra.Inyecta -and -not $ra.Toca
+    $restos = -not $enUso -and -not $fiable -and $pe -and $pe.Cortado
+
     switch ($f.Estado) {
-        'Alterado'    { Add-Motivo $A 'Alterado' @($(if ($f.Firmante) { $f.Firmante } else { 'su autor' })) }
+        'Alterado'    { if (-not $restos) { Add-Motivo $A 'Alterado' @($(if ($f.Firmante) { $f.Firmante } else { 'su autor' })) } }
         'CadenaFalsa' { Add-Motivo $A 'CadenaFalsa' @($f.Emisor) }
         'RaizFalsa'   { Add-Motivo $A 'RaizFalsa' @($f.Raiz) }
         'RaizFantasma' { Add-Motivo $A 'RaizFantasma' @($f.Raiz) }
@@ -1217,32 +1301,36 @@ function Measure-Archivo($A) {
         'SinFirma'    { if (-not $nativa) { Add-Motivo $A 'SinFirma' } }
     }
     if ($nativa -and $f.Estado -eq 'SinFirma') { return }
+    if ($restos) { Add-Motivo $A 'Restos' }
+    if ($deOtroWindows -and $f.Estado -eq 'SinFirma') { Add-Motivo $A 'CopiaDisco' @($original) }
     if ($f.Serie -in $SeriesRobadas -and $pe -and -not $pe.FechaEsHash -and $pe.Fecha -gt 1646092800) { Add-Motivo $A 'CertRobado' }
 
     if ($nombre -match '[\u200B-\u200F\u202A-\u202E\u2066-\u2069]') { Add-Motivo $A 'NombreInvisible' }
-    if (-not $enWin -and -not $f.EsMicrosoft -and $extension -ne '.exe' -and $NombresSistema.Contains($nombre) -and (Test-OriginalMicrosoft $nombre)) {
+    if (-not $enWin -and -not $deOtroWindows -and -not $restos -and -not $f.EsMicrosoft -and $extension -ne '.exe' -and $NombresSistema.Contains($nombre) -and (Test-OriginalMicrosoft $nombre)) {
         if ($fiable) { Add-Motivo $A 'SuplantaFirmada' @($nombre, $f.Firmante) }
+        elseif ($autentica) { Add-Motivo $A 'CopiaHabitual' @($nombre) }
         elseif ($KnownDlls.ContainsKey($nombre)) { Add-Motivo $A 'KnownDll' @($nombre) }
         else { Add-Motivo $A 'SuplantaSistema' @($nombre) }
         if ($pe -and $pe.NumReenvios -gt 0 -and $pe.NumReenvios * 2 -ge $pe.NumExports) { Add-Motivo $A 'Proxy' @($pe.NumReenvios, $pe.NumExports, $pe.Reenvio) }
     }
-    if ($extension -eq '.exe' -and -not $enWin -and $sinExt -in $ProcesosWindows) {
+    if ($extension -eq '.exe' -and -not $enWin -and -not $deOtroWindows -and -not $restos -and $sinExt -in $ProcesosWindows) {
         if ($f.EsMicrosoft) { Add-Motivo $A 'ExeFuera' @($nombre) } else { Add-Motivo $A 'ExeFalso' @($nombre) }
     }
     if ($fiable) { return }
 
     if ($f.Firmante -match 'Microsoft') { Add-Motivo $A 'FirmanteFalso' @($f.Firmante) }
     $empresa = "$(if ($A.Version) { $A.Version.CompanyName })"
-    if ($empresa -match 'Microsoft') { Add-Motivo $A 'DiceMicrosoft' }
+    if ($empresa -match 'Microsoft') { if (-not $deOtroWindows -and -not $restos -and -not $autentica) { Add-Motivo $A 'DiceMicrosoft' } }
     else { foreach ($m in $MarcasQueFirman) { if ($empresa -like "*$m*") { Add-Motivo $A 'DiceMarca' @($empresa); break } } }
 
-    if ($enWin) { Add-Motivo $A 'EnWindows' } elseif (Test-Volatil $A.Ruta) { Add-Motivo $A 'Volatil' }
-    if ($extension -notin '.dll', '.exe', '.sys', '.ocx', '.cpl', '.drv', '.scr', '.ax', '.acm', '.asi', '.node', '.com', '.tmp', '.mui', '.efi', '.pyd', '.xll', '.bin') {
-        Add-Motivo $A 'Disfraz' @($extension)
+    if ($enWin) { Add-Motivo $A 'EnWindows' } elseif (Test-Volatil $(if ($original) { $original } else { $A.Ruta })) { Add-Motivo $A 'Volatil' }
+    if (-not $restos) {
+        if ($extension -in $ExtensionesDato) { Add-Motivo $A 'Disfraz' @($extension) }
+        elseif ($extension -notin $ExtensionesPrograma) { Add-Motivo $A 'ExtensionRara' @($(if ($extension) { $extension } else { 'ninguna' })) }
     }
     $info = New-Object IO.FileInfo($A.Ruta)
     if ($info.Attributes -band [IO.FileAttributes]::Hidden) { Add-Motivo $A 'Oculto' }
-    if (($A.Procesos.Count -or $A.Marcas.Count -or $enWin) -and $info.CreationTime -gt $Inicio.AddDays(-7)) { Add-Motivo $A 'Reciente' @($info.CreationTime.ToString('yyyy-MM-dd HH:mm')) }
+    if (($enUso -or $enWin) -and $info.CreationTime -gt $Inicio.AddDays(-7)) { Add-Motivo $A 'Reciente' @($info.CreationTime.ToString('yyyy-MM-dd HH:mm')) }
 
     if ($A.Procesos.Count) {
         Add-Motivo $A 'Cargado' @($abiertos)
@@ -1259,40 +1347,53 @@ function Measure-Archivo($A) {
         if ($dentroDe.Count) { Add-Motivo $A 'DentroDeWindows' @((Get-Lista $dentroDe)) }
     }
     foreach ($m in 'Autocarga', 'Driver', 'Servicio', 'ComUsuario') { if ($A.Marcas.ContainsKey($m)) { Add-Motivo $A $m @($A.Marcas[$m]) } }
-    if (-not $pe -or -not $pe.EsPe) { return }
+    if ($ra) { Measure-Interior $A $ra $extension $restos }
 
-    $rwx = @($pe.Secciones | Where-Object { $_.Ejecutable -and $_.Escribible } | ForEach-Object { $_.Nombre })
-    if ($rwx.Count) { Add-Motivo $A 'Rwx' @(($rwx -join ', ')) }
-    $densa = @($pe.Secciones | Where-Object { $_.Ejecutable -and $_.TamDisco -ge 4096 -and $_.Entropia -ge 7.2 } | Select-Object -First 1)
-    if ($densa.Count) { Add-Motivo $A 'Empaquetado' @($densa[0].Entropia, $densa[0].Nombre) }
-    $marca = @($pe.Secciones | ForEach-Object { if ($_.Nombre -match '^(UPX\d|\.vmp\d|\.themida|\.winlice|\.enigma\d|\.aspack|\.MPRESS\d|\.petite)$') { $_.Nombre } } | Select-Object -First 1)
-    if ($marca.Count) { Add-Motivo $A 'Empaquetador' @($marca[0]) }
-    if (-not $pe.EsNet -and $pe.NumImports -gt 0 -and $pe.NumImports -le 12 -and ($pe.Apis.ContainsKey('GetProcAddress') -or $pe.Apis.ContainsKey('LoadLibraryA') -or $pe.Apis.ContainsKey('LoadLibraryW'))) {
-        Add-Motivo $A 'PocosImports' @($pe.NumImports)
-    }
-    $escribe = @($ApisEscribir | Where-Object { $pe.Apis.ContainsKey($_) -or $pe.Mencionadas.Contains($_) })
-    $arranca = @($ApisArrancar | Where-Object { $pe.Apis.ContainsKey($_) -or $pe.Mencionadas.Contains($_) })
-    if ($escribe.Count -and $arranca.Count) {
-        $con = "$($escribe[0]) + $($arranca[0])"
-        if ($pe.EsDll -and $pe.RegistroCom -and $pe.NumExports -le 2) { Add-Motivo $A 'InyectorCom' @($con) } else { Add-Motivo $A 'Inyeccion' @($con) }
-    } elseif (($pe.Apis.ContainsKey('OpenProcess') -or $pe.Mencionadas.Contains('OpenProcess')) -and ($pe.Apis.ContainsKey('ReadProcessMemory') -or $pe.Mencionadas.Contains('ReadProcessMemory'))) {
-        Add-Motivo $A 'LeeMemoria' @('OpenProcess + ReadProcessMemory')
-    }
-    if ($pe.Apis.ContainsKey('SetWindowDisplayAffinity') -or $pe.Mencionadas.Contains('SetWindowDisplayAffinity')) { Add-Motivo $A 'EscondeCaptura' }
-    if ($pe.Pdb -match '(?i)(cheat|hack|aimbot|wallhack|triggerbot|inject|spoof|bypass|unknowncheats)') { Add-Motivo $A 'PdbSospechoso' @($pe.Pdb) }
-    $instala = @('NtLoadDriver', 'ZwLoadDriver' | Where-Object { $pe.Apis.ContainsKey($_) })
-    if (-not $instala.Count -and $pe.Apis.ContainsKey('DeviceIoControl') -and ($pe.Apis.ContainsKey('CreateServiceA') -or $pe.Apis.ContainsKey('CreateServiceW'))) { $instala = @('CreateService + DeviceIoControl') }
-    if ($instala.Count) { Add-Motivo $A 'CargaDriver' @($instala[0]) }
-    if ($pe.DriverDentro -and -not $pe.EsNativo) { Add-Motivo $A 'DriverDentro' } elseif ($pe.PesDentro) { Add-Motivo $A 'PeDentro' @($pe.PesDentro) }
-    foreach ($g in @('TusCadenas', $MisCadenas), @('Trampas', $TextoTrampas), @('Menu', $TextoMenu)) {
-        $c = @($pe.Coincidencias | Where-Object { $_ -in $g[1] })
-        if ($c.Count) { Add-Motivo $A $g[0] @((Get-Lista $c 6)) }
-    }
-    if ($pe.Apis.ContainsKey('gHotSpotVMStructs')) { Add-Motivo $A 'Jvm' }
-    if ($pe.TablaRota) { Add-Motivo $A 'TablaRota' }
-    if ($pe.Sha256 -and $Conocidos.ContainsKey($pe.Sha256)) { Add-Motivo $A 'Conocido' @($Conocidos[$pe.Sha256]) }
     $suma = 0; foreach ($r in $A.Reglas) { if ($r -in $ReglasEmpaquetado) { $suma += $Reglas[$r][0] } }
     if ($suma -gt 25) { $A.Puntos -= $suma - 25 }
+    if ($A.Puntos -gt 24 -and -not @($A.Reglas | Where-Object { $_ -notin $ReglasDebiles }).Count) { $A.Puntos = 24 }
+}
+
+function Measure-Interior($A, $Rasgos, [string]$Extension, $Restos) {
+    $pe = $A.Pe
+    if ($Rasgos.Protegido) { Add-Motivo $A 'Protector' @($Rasgos.Protegido) }
+    elseif ($Rasgos.Comprimido) { Add-Motivo $A 'Empaquetador' @($Rasgos.Comprimido) }
+    elseif (-not $Restos) {
+        $rwx = @($pe.Secciones | Where-Object { $_.Ejecutable -and $_.Escribible } | ForEach-Object { $_.Nombre })
+        if ($rwx.Count) { Add-Motivo $A 'Rwx' @(($rwx -join ', ')) }
+        $densa = @($pe.Secciones | Where-Object { -not $pe.EsNet -and $_.Ejecutable -and $_.TamDisco -ge 4096 -and $_.Entropia -ge 7.2 } | Select-Object -First 1)
+        if ($densa.Count) { Add-Motivo $A 'Empaquetado' @($densa[0].Entropia, $densa[0].Nombre) }
+        if (-not $pe.EsNet -and $pe.NumImports -gt 0 -and $pe.NumImports -le 12 -and ($pe.Apis.ContainsKey('GetProcAddress') -or $pe.Apis.ContainsKey('LoadLibraryA') -or $pe.Apis.ContainsKey('LoadLibraryW'))) {
+            Add-Motivo $A 'PocosImports' @($pe.NumImports)
+        }
+    }
+
+    if ($Rasgos.Inyecta) {
+        if ($Rasgos.Normal) { Add-Motivo $A 'InyeccionNormal' @($Rasgos.Inyecta, $Rasgos.Normal) }
+        elseif ($pe.EsDll -and $pe.RegistroCom -and $pe.NumExports -le 2) { Add-Motivo $A 'InyectorCom' @($Rasgos.Inyecta) }
+        elseif ($pe.EsDll -and -not $pe.EsNet -and $pe.NumExports -le 2 -and $Extension -notin '.node', '.pyd') { Add-Motivo $A 'InyectorDll' @($Rasgos.Inyecta) }
+        else { Add-Motivo $A 'Inyeccion' @($Rasgos.Inyecta) }
+        if ($Rasgos.Vacia -and -not $Rasgos.Normal) { Add-Motivo $A 'Vaciado' @($Rasgos.Vacia) }
+    } elseif ($Rasgos.Toca) { Add-Motivo $A 'LeeMemoria' @($Rasgos.Toca) }
+    if ($Rasgos.Esconde) { Add-Motivo $A 'EscondeCaptura' }
+    if ($Rasgos.PdbFeo) { Add-Motivo $A 'PdbSospechoso' @($pe.Pdb) }
+    if ($Rasgos.Instala) { Add-Motivo $A 'CargaDriver' @($Rasgos.Instala) }
+    if ($pe.DriverDentro -and -not $pe.EsNativo) { Add-Motivo $A 'DriverDentro' } elseif ($pe.PesDentro) { Add-Motivo $A 'PeDentro' @($pe.PesDentro) }
+
+    if ($Rasgos.Mias.Count) { Add-Motivo $A 'TusCadenas' @((Get-Lista $Rasgos.Mias 6)) }
+    if ($Rasgos.Trampas.Count -gt 1) { Add-Motivo $A 'Trampas' @((Get-Lista $Rasgos.Trampas 6)) } elseif ($Rasgos.Trampas.Count) { Add-Motivo $A 'TrampaSuelta' @($Rasgos.Trampas[0]) }
+    if ($Rasgos.Menu.Count) { Add-Motivo $A 'Menu' @((Get-Lista $Rasgos.Menu 6)) }
+    if ($Rasgos.Ganchos.Count) { Add-Motivo $A 'Ganchos' @('MinHook') }
+    if (($Rasgos.Inyecta -or $Rasgos.Toca) -and ($Rasgos.Menu.Count -or $Rasgos.Ganchos.Count -or $Rasgos.Esconde) -and -not $Rasgos.Normal) {
+        $piezas = @($(if ($Rasgos.Inyecta) { T 'mete c&oacute;digo en otros procesos' } else { 'lee la memoria de otros procesos' }))
+        if ($Rasgos.Menu.Count) { $piezas += T 'dibuja un men&uacute;' }
+        if ($Rasgos.Ganchos.Count) { $piezas += 'pone ganchos' }
+        if ($Rasgos.Esconde) { $piezas += 'se esconde de las capturas' }
+        Add-Motivo $A 'PatronTrampa' @(($piezas -join ', '))
+    }
+    if ($pe.Apis.ContainsKey('gHotSpotVMStructs')) { Add-Motivo $A 'Jvm' }
+    if ($pe.TablaRota -and -not $Restos -and $Extension -notin $ExtensionesDato) { Add-Motivo $A 'TablaRota' }
+    if ($pe.Sha256 -and $Conocidos.ContainsKey($pe.Sha256)) { Add-Motivo $A 'Conocido' @($Conocidos[$pe.Sha256]) }
 }
 
 $ListaRaices = @'
@@ -1477,6 +1578,7 @@ function Write-InformeTxt([string]$Archivo) {
         if ($a.Nivel -eq 'BAJO') { continue }
         [void]$s.AppendLine("[$(Get-NombreNivel $a.Nivel) $($a.Puntos)] $(Limpia $a.Ruta)")
         foreach ($m in $a.Motivos) { [void]$s.AppendLine("    - $m") }
+        if ($a.Copias.Count) { [void]$s.AppendLine((T '    El mismo archivo, id&eacute;ntico, tambi&eacute;n est&aacute; en:')); foreach ($x in $a.Copias) { [void]$s.AppendLine("      $(Limpia $x)") } }
         foreach ($d in (Get-Detalle $a)) { [void]$s.AppendLine("      $($d[0]): $($d[1])") }
         [void]$s.AppendLine()
     }
@@ -1503,6 +1605,8 @@ function Write-Inventario([string]$Archivo) {
     }
     Write-Texto $Archivo $s.ToString()
 }
+
+function Get-TextoCopias($A) { if ($A.Copias.Count) { " (y $(Get-Plural $A.Copias.Count 'copia id&eacute;ntica' 'copias id&eacute;nticas'))" } }
 
 function Enc($Valor) { [Net.WebUtility]::HtmlEncode((Limpia $Valor)) }
 
@@ -1547,9 +1651,11 @@ a{color:var(--k)}code{font-family:Consolas,monospace;font-size:13px}
         }
         [void]$s.Append('</div>')
         foreach ($a in $Marcados) {
-            [void]$s.Append("<details class=i data-n=$($a.Nivel)><summary><span class=`"n $($a.Nivel)`">$(Enc (Get-NombreNivel $a.Nivel)) $($a.Puntos)</span><b>$(Enc ([IO.Path]::GetFileName($a.Ruta)))</b> <span class=s>$(Enc ([IO.Path]::GetDirectoryName($a.Ruta)))</span></summary><ul>")
+            [void]$s.Append("<details class=i data-n=$($a.Nivel)><summary><span class=`"n $($a.Nivel)`">$(Enc (Get-NombreNivel $a.Nivel)) $($a.Puntos)</span><b>$(Enc ([IO.Path]::GetFileName($a.Ruta)))</b> <span class=s>$(Enc ([IO.Path]::GetDirectoryName($a.Ruta)))$(Get-TextoCopias $a)</span></summary><ul>")
             foreach ($m in $a.Motivos) { [void]$s.Append("<li>$(Enc $m)</li>") }
-            [void]$s.Append('</ul><table>')
+            [void]$s.Append('</ul>')
+            if ($a.Copias.Count) { [void]$s.Append((T '<p>El mismo archivo, id&eacute;ntico, tambi&eacute;n est&aacute; en:</p><ul>')); foreach ($x in $a.Copias) { [void]$s.Append("<li><code>$(Enc $x)</code></li>") }; [void]$s.Append('</ul>') }
+            [void]$s.Append('<table>')
             foreach ($d in (Get-Detalle $a)) {
                 $v = "<code>$(Enc $d[1])</code>"
                 if ($d[0] -eq 'SHA-256') { $v += " <a rel=noreferrer target=_blank href=`"https://www.virustotal.com/gui/file/$($d[1])`">Buscar en VirusTotal</a>" }
@@ -1630,10 +1736,11 @@ Invoke-Paso 'prueba del comprobador de firmas' { Test-ComprobadorFirmas $Carpeta
 
 $dentro = @($Archivos.Values | Where-Object { ($_.Firma.Estado -notin 'Microsoft', 'Valida', 'Ausente') -or ($_.Firma.Serie -in $SeriesRobadas) } | ForEach-Object { $_.Ruta })
 Write-Host ((T '[5/5] Por dentro: {0} archivos sin firma fiable') -f $dentro.Count) -ForegroundColor Cyan
-$buscadas = [string[]]@($MisCadenas + $TextoTrampas + $TextoMenu)
+$buscadas = [string[]]@($MisCadenas + $TextoTrampas + $TextoMenu + $TextoGanchos + $TextoChromium + 'Go buildinf:' + 'UPX!' + 'ConfusedByAttribute' + @($CopiasHabituales.Values | ForEach-Object { $_[0] }) | Sort-Object -Unique)
+$apisBuscadas = [string[]]($ApisEscribir + $ApisArrancar + $ApisReservar + $ApisVaciar + $ApisLeer)
 for ($i = 0; $i -lt $dentro.Count; $i += 32) {
     $lote = [string[]]$dentro[$i..([Math]::Min($i + 31, $dentro.Count - 1))]
-    foreach ($p in [DllGuard1.Pe]::LeerVarios($lote, $buscadas, [string[]]($ApisEscribir + $ApisArrancar + $ApisLeer), [Math]::Min(4, [Environment]::ProcessorCount))) {
+    foreach ($p in [DllGuard1.Pe]::LeerVarios($lote, $buscadas, $apisBuscadas, [Math]::Min(4, [Environment]::ProcessorCount))) {
         $a = $Archivos[$p.Ruta]; $a.Pe = $p
         if ($p.EsPe) { try { $a.Version = [Diagnostics.FileVersionInfo]::GetVersionInfo($p.Ruta) } catch { } }
     }
@@ -1648,7 +1755,13 @@ foreach ($a in $Archivos.Values) {
     if ($a.Pe -and $a.Pe.Error) { $noLeidos++ }
 }
 if ($noLeidos) { Add-Limite 'Archivos que no se pudieron analizar por dentro, por estar bloqueados o pasar de 200 MB: {0}.' @($noLeidos) }
-$Marcados = @($Archivos.Values | Where-Object { $_.Puntos -gt 0 } | Sort-Object @{ Expression = 'Puntos'; Descending = $true }, Ruta)
+$unicos = New-Object 'Collections.Generic.List[object]'
+$iguales = @{}
+foreach ($a in @($Archivos.Values | Where-Object { $_.Puntos -gt 0 } | Sort-Object @{ Expression = 'Puntos'; Descending = $true }, Ruta)) {
+    $clave = $(if ($a.Pe -and $a.Pe.Sha256) { "$($a.Pe.Sha256) $($a.Motivos -join ' ')" } else { $a.Ruta })
+    if ($iguales.ContainsKey($clave)) { $iguales[$clave].Copias.Add($a.Ruta) } else { $iguales[$clave] = $a; $unicos.Add($a) }
+}
+$Marcados = $unicos.ToArray()
 $Hallazgos = @($Hallazgos | Sort-Object @{ Expression = 'Puntos'; Descending = $true })
 
 $total = @{}; foreach ($n in 'CRITICO', 'ALTO', 'MEDIO', 'BAJO') { $total[$n] = @($Marcados + $Hallazgos | Where-Object { $_.Nivel -eq $n }).Count }
@@ -1674,7 +1787,7 @@ foreach ($x in @($Hallazgos) + @($Marcados)) {
     if ($x.Nivel -eq 'BAJO') { continue }
     if ($pintados -ge 40) { Write-Host (T '  ... y m&aacute;s en el informe.') -ForegroundColor DarkGray; break }
     $pintados++
-    $titulo = $(if ($x.PSObject.Properties['Ruta']) { Limpia $x.Ruta } elseif ($x.Seccion -eq 'proceso') { 'Proceso' } else { 'Confianza del equipo' })
+    $titulo = $(if ($x.PSObject.Properties['Ruta']) { "$(Limpia $x.Ruta)$(Get-TextoCopias $x)" } elseif ($x.Seccion -eq 'proceso') { 'Proceso' } else { 'Confianza del equipo' })
     Write-Host ('  {0,-8} {1}' -f (Get-NombreNivel $x.Nivel), $titulo) -ForegroundColor $color[$x.Nivel]
     foreach ($m in $x.Motivos) { Write-Host "           -> $m" -ForegroundColor DarkYellow }
 }

@@ -102,6 +102,10 @@ $Reglas = @{
     Empaquetador     = 10, 'Usa el empaquetador {0}.'
     PocosImports     = 10, 'Solo declara {0} funciones de Windows y busca el resto al arrancar.'
     Inyeccion        = 30, 'Puede meter c&oacute;digo en otros procesos ({0}). Tambi&eacute;n lo hacen Chromium, Electron y los depuradores.'
+    InyectorCom      = 45, 'Se registra como componente COM (DllRegisterServer) pero apenas exporta nada m&aacute;s y s&iacute; mete c&oacute;digo en otros procesos ({0}): patr&oacute;n de inyector que se lanza con regsvr32.'
+    LeeMemoria       = 10, 'Abre otros procesos para leer su memoria ({0}): propio de trampas que leen la partida. Tambi&eacute;n lo hacen depuradores y antivirus.'
+    EscondeCaptura   = 20, 'Se esconde de las capturas de pantalla y las grabaciones (SetWindowDisplayAffinity): t&iacute;pico de men&uacute;s superpuestos de trampas para no salir en los v&iacute;deos ni en las capturas del anticheat.'
+    PdbSospechoso    = 30, 'La ruta con la que se compil&oacute; delata su prop&oacute;sito: "{0}".'
     CargaDriver      = 15, 'Puede instalar drivers ({0}).'
     DriverDentro     = 35, 'Lleva un driver de kernel dentro.'
     PeDentro         = 10, 'Lleva {0} ejecutable(s) dentro.'
@@ -157,13 +161,15 @@ $ProcesosWindows = 'svchost','lsass','csrss','services','winlogon','wininit','sm
 $CarganAjenas = 'explorer','dllhost','rundll32','regsvr32','prevhost','searchprotocolhost','searchfilterhost','searchindexer',
     'msiexec','taskhostw','taskhost','mmc','control','verclsid','wmiprvse','powershell','powershell_ise','cscript','wscript','mshta','installutil','regasm','w3wp'
 
-$TextoTrampas = 'aimbot','triggerbot','wallhack','silent aim','silentaim','magic bullet','no recoil','norecoil'
-$TextoMenu    = 'Dear ImGui','MH_CreateHook','MinHook'
+$TextoTrampas = 'aimbot','triggerbot','wallhack','silent aim','silentaim','magic bullet','no recoil','norecoil',
+    'ragebot','rage bot','legitbot','legit bot','skinchanger','skin changer','bunnyhop','no spread','nospread','unknowncheats'
+$TextoMenu    = 'Dear ImGui','MH_CreateHook','MinHook','imgui_impl_dx11','imgui_impl_win32','kiero'
 $MarcasQueFirman = 'NVIDIA','Google','Intel','Advanced Micro Devices','Realtek','Valve','Adobe','Mozilla','Discord','Rockstar','Epic Games'
 $EntidadesConocidas = 'Microsoft|DigiCert|GlobalSign|Sectigo|COMODO|USERTRUST|VeriSign|Symantec|Thawte|GeoTrust|Entrust|GoDaddy|Certum|Google Trust|ISRG'
 
 $ApisEscribir = 'WriteProcessMemory','NtWriteVirtualMemory','ZwWriteVirtualMemory'
 $ApisArrancar = 'CreateRemoteThread','CreateRemoteThreadEx','NtCreateThreadEx','RtlCreateUserThread','QueueUserAPC','NtQueueApcThread','SetThreadContext','Wow64SetThreadContext'
+$ApisLeer = 'OpenProcess','ReadProcessMemory','SetWindowDisplayAffinity'
 $ReglasEmpaquetado = 'Rwx','Empaquetado','Empaquetador','PocosImports'
 
 $Conocidos = @{
@@ -260,7 +266,7 @@ namespace DllGuard1
         const long MaxBytes = 200L * 1024 * 1024;
         public string Ruta, Error, Sha256, Pdb, Reenvio;
         public long Tamano;
-        public bool EsPe, Es64, EsDll, EsNativo, EsNet, DriverDentro, TablaRota, FechaEsHash;
+        public bool EsPe, Es64, EsDll, EsNativo, EsNet, DriverDentro, TablaRota, FechaEsHash, RegistroCom;
         public int NumExports, NumReenvios, NumImports, PesDentro;
         public uint Fecha;
         public double Entropia;
@@ -418,6 +424,14 @@ namespace DllGuard1
                 NumReenvios++;
                 if (Reenvio == null && Off(r) > 0) Reenvio = Texto(Off(r), 200);
             }
+            uint nombres = Math.Min(U32(d + 24), 4096u);
+            long tabla = Off(U32(d + 32));
+            if (tabla > 0)
+                for (uint i = 0; i < nombres; i++)
+                {
+                    long n = Off(U32(tabla + i * 4L));
+                    if (n > 0 && Texto(n, 64) == "DllRegisterServer") { RegistroCom = true; break; }
+                }
         }
 
         void Depuracion()
@@ -1022,7 +1036,7 @@ function Read-Carpetas {
         foreach ($u in [IO.Directory]::GetDirectories((Join-Path $env:SystemDrive '\Users'))) {
             if ([IO.File]::GetAttributes($u) -band [IO.FileAttributes]::ReparsePoint) { continue }
             foreach ($s in 'Downloads', 'Desktop', 'AppData\Local\Temp') { $buscar.Add(@("$u\$s", $true)) }
-            if ($Completo) { $buscar.Add(@("$u\AppData", $false)) }
+            if ($Completo) { $buscar.Add(@("$u\AppData", $true)) }
         }
         if ($Completo) { foreach ($d in $env:ProgramData, $env:ProgramFiles, ${env:ProgramFiles(x86)}) { $buscar.Add(@($d, $false)) } }
     }
@@ -1258,7 +1272,14 @@ function Measure-Archivo($A) {
     }
     $escribe = @($ApisEscribir | Where-Object { $pe.Apis.ContainsKey($_) -or $pe.Mencionadas.Contains($_) })
     $arranca = @($ApisArrancar | Where-Object { $pe.Apis.ContainsKey($_) -or $pe.Mencionadas.Contains($_) })
-    if ($escribe.Count -and $arranca.Count) { Add-Motivo $A 'Inyeccion' @("$($escribe[0]) + $($arranca[0])") }
+    if ($escribe.Count -and $arranca.Count) {
+        $con = "$($escribe[0]) + $($arranca[0])"
+        if ($pe.EsDll -and $pe.RegistroCom -and $pe.NumExports -le 2) { Add-Motivo $A 'InyectorCom' @($con) } else { Add-Motivo $A 'Inyeccion' @($con) }
+    } elseif (($pe.Apis.ContainsKey('OpenProcess') -or $pe.Mencionadas.Contains('OpenProcess')) -and ($pe.Apis.ContainsKey('ReadProcessMemory') -or $pe.Mencionadas.Contains('ReadProcessMemory'))) {
+        Add-Motivo $A 'LeeMemoria' @('OpenProcess + ReadProcessMemory')
+    }
+    if ($pe.Apis.ContainsKey('SetWindowDisplayAffinity') -or $pe.Mencionadas.Contains('SetWindowDisplayAffinity')) { Add-Motivo $A 'EscondeCaptura' }
+    if ($pe.Pdb -match '(?i)(cheat|hack|aimbot|wallhack|triggerbot|inject|spoof|bypass|unknowncheats)') { Add-Motivo $A 'PdbSospechoso' @($pe.Pdb) }
     $instala = @('NtLoadDriver', 'ZwLoadDriver' | Where-Object { $pe.Apis.ContainsKey($_) })
     if (-not $instala.Count -and $pe.Apis.ContainsKey('DeviceIoControl') -and ($pe.Apis.ContainsKey('CreateServiceA') -or $pe.Apis.ContainsKey('CreateServiceW'))) { $instala = @('CreateService + DeviceIoControl') }
     if ($instala.Count) { Add-Motivo $A 'CargaDriver' @($instala[0]) }
@@ -1612,7 +1633,7 @@ Write-Host ((T '[5/5] Por dentro: {0} archivos sin firma fiable') -f $dentro.Cou
 $buscadas = [string[]]@($MisCadenas + $TextoTrampas + $TextoMenu)
 for ($i = 0; $i -lt $dentro.Count; $i += 32) {
     $lote = [string[]]$dentro[$i..([Math]::Min($i + 31, $dentro.Count - 1))]
-    foreach ($p in [DllGuard1.Pe]::LeerVarios($lote, $buscadas, [string[]]($ApisEscribir + $ApisArrancar), [Math]::Min(4, [Environment]::ProcessorCount))) {
+    foreach ($p in [DllGuard1.Pe]::LeerVarios($lote, $buscadas, [string[]]($ApisEscribir + $ApisArrancar + $ApisLeer), [Math]::Min(4, [Environment]::ProcessorCount))) {
         $a = $Archivos[$p.Ruta]; $a.Pe = $p
         if ($p.EsPe) { try { $a.Version = [Diagnostics.FileVersionInfo]::GetVersionInfo($p.Ruta) } catch { } }
     }

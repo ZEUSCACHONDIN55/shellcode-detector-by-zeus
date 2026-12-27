@@ -59,7 +59,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 }
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.1'
+$Version = '1.2'
 $Inicio = Get-Date
 
 $Reglas = @{
@@ -72,6 +72,9 @@ $Reglas = @{
     Incompleta       = 5,  'Windows acepta la firma de {0}, pero no pude ver de qu&eacute; ra&iacute;z viene.'
     Caducada         = 5,  'La firma de {0} ha caducado.'
     SinFirma         = 10, 'No tiene firma digital.'
+    FueraDePaquete   = 30, 'Est&aacute; en la carpeta de la app "{0}", pero no es uno de los archivos que firm&oacute; su autor: lo pusieron despu&eacute;s.'
+    PaqueteRoto      = 60, 'El paquete de su app, "{0}", est&aacute; alterado: la lista de archivos no es la que firm&oacute; {1}.'
+    PaqueteDudoso    = 0,  'Est&aacute; en la carpeta de la app "{0}", de la Microsoft Store, pero no pude comprobar la firma de su paquete: {1}'
     Ilegible         = 5,  'No se pudo comprobar la firma: {0}'
     CertRobado       = 60, 'Firmado con el certificado de NVIDIA que se filtr&oacute; en 2022, y compilado despu&eacute;s de la filtraci&oacute;n.'
     FirmanteFalso    = 25, 'El firmante se hace llamar "{0}", pero el certificado no es de Microsoft.'
@@ -190,7 +193,7 @@ $ApisReservar = 'VirtualAllocEx','VirtualAllocExNuma','NtAllocateVirtualMemory',
 $ApisVaciar = 'NtUnmapViewOfSection','ZwUnmapViewOfSection'
 $ApisLeer = 'OpenProcess','ReadProcessMemory','SetWindowDisplayAffinity'
 $ReglasEmpaquetado = 'Rwx','Empaquetado','PocosImports'
-$ReglasDebiles = 'SinFirma','Ilegible','Caducada','Incompleta','DiceMarca','Volatil','Reciente','Cargado','Sideload','CopiaHabitual','CopiaDisco','Restos','ExtensionRara',
+$ReglasDebiles = 'SinFirma','PaqueteDudoso','Ilegible','Caducada','Incompleta','DiceMarca','Volatil','Reciente','Cargado','Sideload','CopiaHabitual','CopiaDisco','Restos','ExtensionRara',
     'Rwx','PocosImports','Empaquetador','PeDentro','CargaDriver','InyeccionNormal','LeeMemoria','EscondeCaptura','Menu','TrampaSuelta'
 
 $ExtensionesPrograma = '.dll','.exe','.sys','.ocx','.cpl','.drv','.scr','.ax','.acm','.asi','.node','.com','.tmp','.mui','.efi','.pyd','.xll','.bin','.winmd','.vst3'
@@ -219,9 +222,11 @@ $FuenteCs = @'
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -611,6 +616,102 @@ namespace DllGuard1
         }
     }
 
+    public sealed class Paquete
+    {
+        sealed class Entrada { public long Tamano; public List<string> Bloques = new List<string>(); }
+
+        readonly string carpeta, metodo;
+        readonly Dictionary<string, Entrada> mapa = new Dictionary<string, Entrada>(StringComparer.OrdinalIgnoreCase);
+        public readonly bool MapaFirmado;
+
+        public Paquete(string ruta, byte[] firmado)
+        {
+            carpeta = ruta.TrimEnd('\\') + "\\";
+            if (new FileInfo(carpeta + "AppxBlockMap.xml").Length > 64 * 1024 * 1024) throw new InvalidDataException("AppxBlockMap.xml pasa de 64 MB.");
+            byte[] b = File.ReadAllBytes(carpeta + "AppxBlockMap.xml");
+            string xml = Encoding.UTF8.GetString(b);
+            metodo = Regex.Match(xml, "HashMethod=\"[^\"#]*#(\\w+)\"").Groups[1].Value.ToLowerInvariant();
+            using (HashAlgorithm h = Crear()) MapaFirmado = Contiene(firmado, h.ComputeHash(b));
+            if (!MapaFirmado) return;
+            foreach (Match f in Regex.Matches(xml, "<File\\s([^>]*?)(?:/>|>(.*?)</File>)", RegexOptions.Singleline))
+            {
+                string datos = f.Groups[1].Value;
+                string nombre = WebUtility.HtmlDecode(Regex.Match(datos, "\\bName=\"([^\"]*)\"").Groups[1].Value);
+                Entrada e = new Entrada();
+                e.Tamano = long.Parse(Regex.Match(datos, "\\bSize=\"(\\d+)\"").Groups[1].Value);
+                foreach (Match x in Regex.Matches(f.Groups[2].Value, "<Block\\s[^>]*?\\bHash=\"([^\"]*)\"")) e.Bloques.Add(x.Groups[1].Value);
+                mapa[nombre] = e;
+            }
+        }
+
+        HashAlgorithm Crear()
+        {
+            if (metodo == "sha256") return SHA256.Create();
+            if (metodo == "sha384") return SHA384.Create();
+            if (metodo == "sha512") return SHA512.Create();
+            throw new InvalidDataException("AppxBlockMap.xml no dice con qu\u00E9 hash se hizo.");
+        }
+
+        static bool Contiene(byte[] firmado, byte[] huella)
+        {
+            byte[] p = new byte[huella.Length + 4];
+            Encoding.ASCII.GetBytes("AXBM").CopyTo(p, 0);
+            huella.CopyTo(p, 4);
+            for (int i = 0; i + p.Length <= firmado.Length; i++)
+            {
+                int j = 0;
+                while (j < p.Length && firmado[i + j] == p[j]) j++;
+                if (j == p.Length) return true;
+            }
+            return false;
+        }
+
+        public bool EstaCompleto()
+        {
+            int dentro = 0, fuera = 0;
+            try
+            {
+                foreach (string tipo in new string[] { "*.dll", "*.exe" })
+                    foreach (string f in Directory.GetFiles(carpeta, tipo, SearchOption.AllDirectories))
+                        if (mapa.ContainsKey(f.Substring(carpeta.Length))) dentro++; else fuera++;
+            }
+            catch (Exception) { return false; }
+            return dentro > fuera;
+        }
+
+        public string[] Comprobar(string[] rutas, int hilos)
+        {
+            string[] r = new string[rutas.Length];
+            ParallelOptions o = new ParallelOptions();
+            o.MaxDegreeOfParallelism = Math.Max(1, hilos);
+            Parallel.For(0, rutas.Length, o, delegate(int i) { r[i] = Mirar(rutas[i]); });
+            return r;
+        }
+
+        string Mirar(string ruta)
+        {
+            Entrada e;
+            if (!mapa.TryGetValue(ruta.Substring(carpeta.Length), out e)) return "ajeno";
+            try
+            {
+                using (FileStream fs = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536))
+                using (HashAlgorithm h = Crear())
+                {
+                    if (fs.Length != e.Tamano) return "distinto";
+                    byte[] b = new byte[65536];
+                    foreach (string esperado in e.Bloques)
+                    {
+                        int n = 0, m;
+                        while (n < b.Length && (m = fs.Read(b, n, b.Length - n)) > 0) n += m;
+                        if (Convert.ToBase64String(h.ComputeHash(b, 0, n)) != esperado) return "distinto";
+                    }
+                    return fs.Position == fs.Length ? "igual" : "distinto";
+                }
+            }
+            catch (Exception) { return "ilegible"; }
+        }
+    }
+
     public sealed class InfoProceso
     {
         public string[] Modulos;
@@ -726,7 +827,8 @@ $NombresOficiales = @{}
 $Instaladas  = @{}
 $CacheCadena = @{}
 $CacheOriginal = @{}
-$Cuenta      = @{ Procesos = 0; Prueba = '' }
+$CachePaquete = @{}
+$Cuenta      = @{ Procesos = 0; Prueba = ''; DeApps = 0 }
 
 function Limpia($Valor) { "$Valor" -replace '[\x00-\x1F\x7F-\x9F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]', '?' }
 
@@ -805,6 +907,8 @@ $RaicesMicrosoft = @(
     'F40042E2E5F7E8EF8189FED15519AECE42C3BFA2', '0119E81BE9A14CD8E22F40AC118C687ECBA3F4D8', '999A64C37FF47D9FAB95F14769891460EEC4C3C5',
     '73A5E64A3BFF8316FF0EDCCC618A906E4EAE4D74', '7F88CD7223F3C813818C994614A89C99FA3B5247')
 
+$ExtensionesCriticas = '2.5.29.15', '2.5.29.17', '2.5.29.19', '2.5.29.30', '2.5.29.32', '2.5.29.37', '1.3.6.1.4.1.311.21.10'
+
 function Get-NombreCert($Cert) {
     $n = $Cert.GetNameInfo('SimpleName', $false)
     if ($n) { $n } else { $Cert.Subject }
@@ -815,12 +919,13 @@ function Get-Almacen([string]$Nombre, [string]$Sitio) {
     try { $st.Open('ReadOnly, OpenExistingOnly'); foreach ($c in $st.Certificates) { $c } } catch { } finally { $st.Close() }
 }
 
-function Get-Cadena($Cert, $Extra) {
+function Get-Cadena($Cert, $Extra, [string]$Uso) {
     $ch = New-Object Security.Cryptography.X509Certificates.X509Chain
     $ch.ChainPolicy.RevocationMode = 'NoCheck'
     $ch.ChainPolicy.VerificationFlags = 'AllFlags'
     $ch.ChainPolicy.UrlRetrievalTimeout = New-Object TimeSpan(0, 0, 3)
     if ($Extra) { $ch.ChainPolicy.ExtraStore.AddRange($Extra) }
+    if ($Uso) { [void]$ch.ChainPolicy.ApplicationPolicy.Add((New-Object Security.Cryptography.Oid($Uso))) }
     [void]$ch.Build($Cert)
     $fin = $ch.ChainElements[$ch.ChainElements.Count - 1].Certificate
     $roto = $null
@@ -828,10 +933,15 @@ function Get-Cadena($Cert, $Extra) {
         $st = @($e.ChainElementStatus | ForEach-Object { "$($_.Status)" })
         if (-not $roto -and $st -contains 'NotSignatureValid' -and $st -notcontains 'HasWeakSignature') { $roto = $e.Certificate }
     }
+    $estados = @($ch.ChainStatus | ForEach-Object { "$($_.Status)" })
+    $raras = @($ch.ChainElements | ForEach-Object { $_.Certificate.Extensions } | Where-Object { $_.Critical -and $_.Oid.Value -notin $ExtensionesCriticas })
+    $admisibles = @('NoError', 'NotTimeValid', 'NotTimeNested', 'RevocationStatusUnknown', 'OfflineRevocation', 'UntrustedRoot', 'PartialChain')
+    if (-not $raras.Count) { $admisibles += 'HasNotSupportedCriticalExtension', 'InvalidExtension' }
     [pscustomobject]@{
         Raiz = (Get-NombreCert $fin); Huella = $fin.Thumbprint; Emisor = $(if ($roto) { $roto.Issuer } else { $fin.Issuer }); Rota = [bool]$roto
         Completa = ($fin.Subject -eq $fin.Issuer); Oficial = $Oficiales.Contains($fin.Thumbprint)
-        Caducada = (@($ch.ChainStatus | ForEach-Object { "$($_.Status)" }) -contains 'NotTimeValid')
+        Caducada = ($estados -contains 'NotTimeValid')
+        Fallos = @($estados | Where-Object { $_ -notin $admisibles } | Sort-Object -Unique)
     }
 }
 
@@ -840,8 +950,6 @@ function Import-ListaDeWindows {
     if (-not $k) { return }
     try { [byte[]]$ctl = $k.GetValue('EncodedCtl') } finally { $k.Close() }
     if (-not $ctl) { return }
-    try { Add-Type -AssemblyName System.Security } catch { }
-    try { Add-Type -AssemblyName System.Security.Cryptography.Pkcs } catch { }
     $cms = New-Object Security.Cryptography.Pkcs.SignedCms
     $cms.Decode($ctl)
     $cms.CheckSignature($true)
@@ -1147,8 +1255,12 @@ function Get-Intermedios {
     , $CacheCadena['catalogos']
 }
 
+function New-Firma([string]$Estado, [string]$Tipo, [string]$Mensaje) {
+    [pscustomobject]@{ Estado = $Estado; Firmante = ''; Raiz = ''; Emisor = ''; EsMicrosoft = $false; RaizSuya = $false; Serie = ''; Tipo = $Tipo; Mensaje = $Mensaje; App = ''; EnApp = '' }
+}
+
 function Resolve-Firma($S) {
-    $r = [pscustomobject]@{ Estado = 'SinFirma'; Firmante = ''; Raiz = ''; Emisor = ''; EsMicrosoft = $false; Serie = ''; Tipo = $S.Tipo; Mensaje = $S.Mensaje }
+    $r = New-Firma 'SinFirma' $S.Tipo $S.Mensaje
     if (-not $S.Cert) {
         if ($S.Estado -eq 'HashMismatch') { $r.Estado = 'Alterado' } elseif ($S.Estado -eq 'Error') { $r.Estado = 'Error' }
         return $r
@@ -1168,6 +1280,7 @@ function Resolve-Firma($S) {
     $r.Firmante = Get-NombreCert $S.Cert
     $r.Serie = $S.Cert.SerialNumber
     $r.Raiz = $c.Raiz
+    $r.RaizSuya = -not $c.Rota -and $c.Huella -in $RaicesMicrosoft
     $r.Emisor = ($c.Emisor -replace '^.*?CN="?([^,"]+).*$', '$1')
     $vale = $S.Estado -eq 'Valid'
     if ($S.Estado -eq 'HashMismatch') { $r.Estado = 'Alterado' }
@@ -1178,6 +1291,92 @@ function Resolve-Firma($S) {
     elseif ($c.Huella -in $RaicesMicrosoft -and $S.Cert.Subject -match '(^|, )O=Microsoft Corporation(,|$)') { $r.Estado = 'Microsoft'; $r.EsMicrosoft = $true }
     else { $r.Estado = 'Valida' }
     $r
+}
+
+function Get-CarpetaPaquete([string]$Camino) {
+    $subidas = @(); $r = ''; $d = [IO.Path]::GetDirectoryName($Camino)
+    while ($d) {
+        if ($CachePaquete.ContainsKey($d)) { $r = $CachePaquete[$d]; break }
+        $subidas += $d
+        if ([IO.File]::Exists("$d\AppxSignature.p7x") -and [IO.File]::Exists("$d\AppxBlockMap.xml")) { $r = $d; break }
+        $d = [IO.Path]::GetDirectoryName($d)
+    }
+    foreach ($s in $subidas) { $CachePaquete[$s] = $r }
+    $r
+}
+
+function Read-Paquete([string]$Dir) {
+    $p = [pscustomobject]@{ App = ([IO.Path]::GetFileName($Dir) -replace '_.*$', ''); Mapa = $null; Firma = (New-Firma 'SinFirma' 'Paquete' ''); Fallo = ''; Roto = $false }
+    try {
+        $b = [IO.File]::ReadAllBytes("$Dir\AppxSignature.p7x")
+        $sinCabecera = New-Object byte[] ($b.Length - 4)
+        [Array]::Copy($b, 4, $sinCabecera, 0, $sinCabecera.Length)
+        $cms = New-Object Security.Cryptography.Pkcs.SignedCms
+        $cms.Decode([byte[]]$sinCabecera)
+        $quien = $cms.SignerInfos[0].Certificate
+        $p.Mapa = New-Object DllGuard1.Paquete($Dir, [byte[]]$cms.ContentInfo.Content)
+        $c = Get-Cadena $quien $cms.Certificates '1.3.6.1.5.5.7.3.3'
+    } catch { $p.Fallo = "no se deja leer ($($_.Exception.GetBaseException().Message.TrimEnd('.', ' ')))."; return $p }
+    $f = $p.Firma
+    $f.Firmante = Get-NombreCert $quien
+    if ($f.Firmante -match '^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$') { $f.Firmante = "$($p.App) (Microsoft Store)" }
+    $f.Serie = $quien.SerialNumber; $f.Raiz = $c.Raiz; $f.Emisor = ($c.Emisor -replace '^.*?CN="?([^,"]+).*$', '$1')
+    try { $cms.SignerInfos[0].CheckSignature($true) } catch { $p.Roto = $true }
+    if (-not $p.Mapa.MapaFirmado) { $p.Roto = $true }
+    $microsoft = $f.RaizSuya = -not $c.Rota -and $c.Huella -in $RaicesMicrosoft
+    if ($c.Rota -or $c.Fallos -contains 'InvalidBasicConstraints') { $f.Estado = 'CadenaFalsa' }
+    elseif (-not $c.Completa) { $p.Fallo = T 'falta un certificado intermedio.' }
+    elseif (-not $c.Oficial) { $f.Estado = $(if ($Instaladas.ContainsKey($c.Huella)) { 'RaizFalsa' } else { 'NoConfiable' }) }
+    elseif ($c.Fallos.Count) { if ($microsoft) { $p.Fallo = "$($c.Fallos -join ', ')." } else { $f.Estado = 'NoConfiable' } }
+    elseif ($microsoft -and $quien.Subject -match '(^|, )O=Microsoft Corporation(,|$)') { $f.Estado = 'Microsoft'; $f.EsMicrosoft = $true }
+    elseif ($c.Caducada -and -not $microsoft) { $f.Estado = 'Caducada' }
+    else { $f.Estado = 'Valida' }
+    $p
+}
+
+function Set-PaqueteDudoso($A, [string]$Por) {
+    $apps = "$env:ProgramFiles\WindowsApps\"
+    if ($A.Firma.Estado -ne 'SinFirma' -or -not $A.Ruta.StartsWith($apps, 'OrdinalIgnoreCase')) { return }
+    $A.Firma.App = $A.Ruta.Substring($apps.Length) -replace '[_\\].*$', ''; $A.Firma.EnApp = $Por
+}
+
+function Read-Paquetes {
+    $grupos = @{}
+    foreach ($a in $Archivos.Values) {
+        if (-not $a.Firma -or $a.Firma.Estado -in 'Microsoft', 'Valida') { continue }
+        $d = Get-CarpetaPaquete $a.Ruta
+        if (-not $d) { Set-PaqueteDudoso $a (T 'no la encontr&eacute;.'); continue }
+        if (-not $grupos.ContainsKey($d)) { $grupos[$d] = New-Object 'Collections.Generic.List[object]' }
+        $grupos[$d].Add($a)
+    }
+    $hilos = [Math]::Min(4, [Environment]::ProcessorCount)
+    $leidos = @(foreach ($d in $grupos.Keys) { [pscustomobject]@{ Dir = $d; P = (Read-Paquete $d) } })
+    $hayBueno = @($leidos | Where-Object { $_.P.Mapa -and -not $_.P.Roto }).Count -gt 0
+    foreach ($x in $leidos) {
+        $p = $x.P; $suyos = $grupos[$x.Dir].ToArray()
+        if ($p.Fallo -or ($p.Roto -and -not $hayBueno)) {
+            foreach ($a in $suyos) { Set-PaqueteDudoso $a $(if ($p.Fallo) { $p.Fallo } else { 'la firma no cuadra con el paquete.' }) }
+            continue
+        }
+        $res = @(if ($p.Roto) { $suyos | ForEach-Object { 'roto' } } else { $p.Mapa.Comprobar([string[]]@($suyos | ForEach-Object { $_.Ruta }), $hilos) })
+        $fiel = -not $p.Roto -and $p.Mapa.Comprobar([string[]]@("$($x.Dir)\AppxManifest.xml"), 1)[0] -eq 'igual'
+        $completo = $res -contains 'ajeno' -and $p.Mapa.EstaCompleto()
+        for ($i = 0; $i -lt $suyos.Count; $i++) {
+            $a = $suyos[$i]
+            if ($res[$i] -eq 'igual') {
+                if ($p.Firma.Estado -notin 'Microsoft', 'Valida' -and $a.Firma.Estado -ne 'SinFirma') { continue }
+                $a.Firma = $p.Firma.PSObject.Copy(); $a.Firma.App = $p.App
+                if ($p.Firma.Estado -in 'Microsoft', 'Valida') { $Cuenta.DeApps++ }
+            }
+            elseif ($a.Firma.Estado -ne 'SinFirma') { continue }
+            elseif ($res[$i] -eq 'roto' -or ($res[$i] -eq 'distinto' -and $fiel)) {
+                $a.Firma.Estado = 'Alterado'; $a.Firma.Firmante = $p.Firma.Firmante; $a.Firma.RaizSuya = $p.Firma.RaizSuya; $a.Firma.App = $p.App
+                if ($p.Roto) { $a.Firma.EnApp = 'roto' }
+            }
+            elseif ($res[$i] -eq 'ajeno' -and $completo) { $a.Firma.App = $p.App; $a.Firma.EnApp = 'ajeno' }
+            else { Set-PaqueteDudoso $a $(if ($res[$i] -eq 'ajeno') { T 'este archivo no est&aacute; en su lista.' } else { 'no pude compararlo con su lista de archivos.' }) }
+        }
+    }
 }
 
 function Test-ComprobadorFirmas([string]$Carpeta) {
@@ -1289,7 +1488,7 @@ function Measure-Archivo($A) {
     $restos = -not $enUso -and -not $fiable -and $pe -and $pe.Cortado
 
     switch ($f.Estado) {
-        'Alterado'    { if (-not $restos) { Add-Motivo $A 'Alterado' @($(if ($f.Firmante) { $f.Firmante } else { 'su autor' })) } }
+        'Alterado'    { if ($f.EnApp -eq 'roto') { Add-Motivo $A 'PaqueteRoto' @($f.App, $f.Firmante) } elseif (-not $restos) { Add-Motivo $A 'Alterado' @($(if ($f.Firmante) { $f.Firmante } else { 'su autor' })) } }
         'CadenaFalsa' { Add-Motivo $A 'CadenaFalsa' @($f.Emisor) }
         'RaizFalsa'   { Add-Motivo $A 'RaizFalsa' @($f.Raiz) }
         'RaizFantasma' { Add-Motivo $A 'RaizFantasma' @($f.Raiz) }
@@ -1301,6 +1500,8 @@ function Measure-Archivo($A) {
         'SinFirma'    { if (-not $nativa) { Add-Motivo $A 'SinFirma' } }
     }
     if ($nativa -and $f.Estado -eq 'SinFirma') { return }
+    $deStore = $f.EnApp -and $f.EnApp -notin 'ajeno', 'roto'
+    if ($deStore) { Add-Motivo $A 'PaqueteDudoso' @($f.App, $f.EnApp) } elseif ($f.EnApp -eq 'ajeno') { Add-Motivo $A 'FueraDePaquete' @($f.App) }
     if ($restos) { Add-Motivo $A 'Restos' }
     if ($deOtroWindows -and $f.Estado -eq 'SinFirma') { Add-Motivo $A 'CopiaDisco' @($original) }
     if ($f.Serie -in $SeriesRobadas -and $pe -and -not $pe.FechaEsHash -and $pe.Fecha -gt 1646092800) { Add-Motivo $A 'CertRobado' }
@@ -1318,9 +1519,13 @@ function Measure-Archivo($A) {
     }
     if ($fiable) { return }
 
-    if ($f.Firmante -match 'Microsoft') { Add-Motivo $A 'FirmanteFalso' @($f.Firmante) }
+    if ($f.Firmante -match 'Microsoft' -and -not $f.RaizSuya) { Add-Motivo $A 'FirmanteFalso' @($f.Firmante) }
     $empresa = "$(if ($A.Version) { $A.Version.CompanyName })"
-    if ($empresa -match 'Microsoft') { if (-not $deOtroWindows -and -not $restos -and -not $autentica) { Add-Motivo $A 'DiceMicrosoft' } }
+    if ($empresa -match 'Microsoft') {
+        if (-not $deOtroWindows -and -not $restos -and -not $autentica -and -not $deStore -and -not $f.RaizSuya -and $f.Estado -ne 'Error') {
+            if ($enWin -or $extension -eq '.exe' -or $A.Reglas -contains 'SuplantaSistema' -or $A.Reglas -contains 'KnownDll' -or "$($A.Version.ProductName)" -match 'Windows\s?(\u00AE|\(R\))|Operating System|Sistema operativo') { Add-Motivo $A 'DiceMicrosoft' } else { Add-Motivo $A 'DiceMarca' @($empresa) }
+        }
+    }
     else { foreach ($m in $MarcasQueFirman) { if ($empresa -like "*$m*") { Add-Motivo $A 'DiceMarca' @($empresa); break } } }
 
     if ($enWin) { Add-Motivo $A 'EnWindows' } elseif (Test-Volatil $(if ($original) { $original } else { $A.Ruta })) { Add-Motivo $A 'Volatil' }
@@ -1342,7 +1547,7 @@ function Measure-Archivo($A) {
             }
         }
     }
-    if (-not $enWin -and $extension -ne '.exe') {
+    if (-not $enWin -and -not $deStore -and $extension -ne '.exe') {
         $dentroDe = @($A.Procesos.Values | Where-Object { (Test-EnWindows $_) -and [IO.Path]::GetFileNameWithoutExtension($_) -notin $CarganAjenas } | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object -Unique)
         if ($dentroDe.Count) { Add-Motivo $A 'DentroDeWindows' @((Get-Lista $dentroDe)) }
     }
@@ -1530,9 +1735,11 @@ FE45659B79035B98A161B5512EACDA580948224D FEB8C432DCF9769ACEAE3DD8908FFD288665647
 FFBDCDE782C8435E3C6F26865CCAA83A455BC30A
 '@
 
+function Get-TextoFirma($F) { (T $TextoFirma[$F.Estado]) + $(if ($F.Tipo -eq 'Paquete') { ', por el paquete de su app' }) }
+
 function Get-Detalle($A) {
     $pe = $A.Pe; $l = New-Object 'Collections.Generic.List[object]'
-    $l.Add(@('Firma', ((T $TextoFirma[$A.Firma.Estado]) + $(if ($A.Firma.Firmante) { ' - ' + (Limpia $A.Firma.Firmante) }))))
+    $l.Add(@('Firma', ((Get-TextoFirma $A.Firma) + $(if ($A.Firma.Firmante) { ' - ' + (Limpia $A.Firma.Firmante) }))))
     if ($A.Procesos.Count) { $l.Add(@('Cargado en', (Limpia (Get-Lista $A.Procesos.Keys 12)))) }
     if ([IO.File]::Exists($A.Ruta)) {
         $i = New-Object IO.FileInfo($A.Ruta)
@@ -1599,7 +1806,7 @@ function Write-Inventario([string]$Archivo) {
     [void]$s.AppendLine('Nivel;Puntos;Archivo;Firma;Firmante;Raiz;Cargado en;Origen;SHA-256;Motivos')
     foreach ($a in ($Archivos.Values | Sort-Object @{ Expression = 'Puntos'; Descending = $true }, Ruta)) {
         $sha = ''; if ($a.Pe) { $sha = $a.Pe.Sha256 }
-        $campos = $a.Nivel, $a.Puntos, $a.Ruta, (T $TextoFirma[$a.Firma.Estado]), $a.Firma.Firmante, $a.Firma.Raiz, (@($a.Procesos.Keys | Sort-Object) -join ', '),
+        $campos = $a.Nivel, $a.Puntos, $a.Ruta, (Get-TextoFirma $a.Firma), $a.Firma.Firmante, $a.Firma.Raiz, (@($a.Procesos.Keys | Sort-Object) -join ', '),
             (@($a.Origenes.Keys | Sort-Object) -join ', '), $sha, ($a.Motivos -join ' ')
         [void]$s.AppendLine((@($campos | ForEach-Object { Get-Celda $_ }) -join ';'))
     }
@@ -1677,7 +1884,9 @@ q.addEventListener('input',f);c.forEach(function(x){x.addEventListener('change',
     Write-Texto $Archivo $s.ToString()
 }
 
-if (-not ('DllGuard1.Pe' -as [type])) { Add-Type -TypeDefinition $FuenteCs -Language CSharp }
+if (-not ('DllGuard1.Paquete' -as [type])) { Add-Type -TypeDefinition $FuenteCs -Language CSharp }
+try { Add-Type -AssemblyName System.Security } catch { }
+try { Add-Type -AssemblyName System.Security.Cryptography.Pkcs } catch { }
 
 $esAdmin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $MisCadenas = @()
@@ -1729,10 +1938,12 @@ Write-Host ((T '[4/5] Firmas de {0} archivos') -f $vivos.Count) -ForegroundColor
 if ($vivos.Count) {
     $firmas = Get-Firmas $vivos
     foreach ($r in $vivos) { $Archivos[$r].Firma = Resolve-Firma $firmas[$r] }
+    Invoke-Paso 'firmas de las apps de la Microsoft Store' { Read-Paquetes }
 }
-foreach ($a in $Archivos.Values) { if (-not $a.Firma) { $a.Firma = [pscustomobject]@{ Estado = 'Ausente'; Firmante = ''; Raiz = ''; Emisor = ''; EsMicrosoft = $false; Serie = ''; Tipo = ''; Mensaje = '' } } }
+foreach ($a in $Archivos.Values) { if (-not $a.Firma) { $a.Firma = New-Firma 'Ausente' '' '' } }
 Invoke-Paso 'firmas de Windows' { Test-FirmasDeWindows }
 Invoke-Paso 'prueba del comprobador de firmas' { Test-ComprobadorFirmas $Carpeta }
+if ($Cuenta.DeApps) { $Cuenta.Prueba = ("$($Cuenta.Prueba) " + ((T 'Archivos sin firma propia que son de apps instaladas y coinciden con el paquete que firm&oacute; su autor: {0}.') -f $Cuenta.DeApps)).Trim() }
 
 $dentro = @($Archivos.Values | Where-Object { ($_.Firma.Estado -notin 'Microsoft', 'Valida', 'Ausente') -or ($_.Firma.Serie -in $SeriesRobadas) } | ForEach-Object { $_.Ruta })
 Write-Host ((T '[5/5] Por dentro: {0} archivos sin firma fiable') -f $dentro.Count) -ForegroundColor Cyan
